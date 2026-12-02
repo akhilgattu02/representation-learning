@@ -1,0 +1,11 @@
+{
+  "image": "docs/samples/cxr_test_309.png",
+  "model": "SimCLR ResNet-18 + linear probe (scratch)",
+  "prediction": "normal",
+  "probabilities": {
+    "normal": 0.5295,
+    "pneumonia": 0.4705
+  },
+  "gradcam_threshold": 0.5,
+  "regions_of_interest": []
+}

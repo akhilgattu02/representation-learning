@@ -7,6 +7,8 @@ and both are evaluated with the standard frozen-encoder linear probe.
 
 **Results, figures and analysis: [`docs/README.md`](docs/README.md).**
 
+![Prediction report for a pneumonia test X-ray](docs/figures/predictions/scratch/cxr_test_318_prediction.png)
+
 ![Train / validation / test loss](docs/figures/loss_curves.png)
 
 ## Project structure
@@ -27,19 +29,22 @@ representation-learning/
 │   ├── evaluation/
 │   │   ├── metrics.py          accuracy / precision / recall / specificity / F1 / AUROC
 │   │   ├── representations.py  feature extraction, kNN, label-efficiency study
+│   │   ├── localization.py     Grad-CAM map -> named lung-zone regions of interest
 │   │   └── training_logs.py    reads Lightning CSV logs (train/val/test per stage)
 │   ├── visualization/
 │   │   ├── style.py            shared palette and matplotlib style
 │   │   ├── plots.py            loss curves, ROC, t-SNE, label efficiency, inference grid
 │   │   ├── gradcam.py          Grad-CAM for the linear-probe classifier
-│   │   └── sample.py           single-image walkthrough figure
-│   ├── cli/                    console entry points (train, infer, compare, visualize)
+│   │   ├── sample.py           single-image walkthrough figure
+│   │   └── abnormality.py      prediction report: input, region boxes, findings panel
+│   ├── cli/                    console entry points (train, infer, compare, visualize, predict)
 │   └── utils.py                device selection, seeding, logging
 ├── test/                       pytest suite, 100% line + branch coverage enforced
 └── docs/
     ├── README.md               comparison write-up
     ├── results.json            all reported numbers (generated)
-    └── figures/                all figures (generated)
+    ├── samples/                example chest X-rays (held-out test images) for simclr-predict
+    └── figures/                all figures (generated); predictions/<variant>/ for simclr-predict
 ```
 
 Generated at run time and git-ignored: `data/` (dataset download), `checkpoints/<variant>/`,
@@ -61,10 +66,17 @@ simclr-infer --variant scratch       # 10 test images -> logs/scratch/inference_
 simclr-infer --variant library       # -> logs/library/inference_metrics.log
 simclr-compare                       # tables + comparison figures -> docs/
 simclr-visualize                     # loss curves + per-image Grad-CAM walkthroughs -> docs/figures/
+simclr-predict path/to/xray.png      # prediction + highlighted regions -> docs/figures/predictions/
 ```
 
 Every command takes `--help`. Useful flags: `--num-images`/`--seed` (infer),
-`--indices 318 309` (visualize), `--device cpu`, and `--accelerator cpu` (train).
+`--indices 318 309` (visualize), `--variant`/`--threshold`/`--out-dir` (predict),
+`--device cpu`, and `--accelerator cpu` (train).
+
+`simclr-predict` accepts any chest X-ray image (PNG/JPEG, any size). It writes a report figure
+and a JSON file with the prediction, class probabilities and Grad-CAM regions of interest, named
+by lung zone. The regions show where the classifier's evidence is concentrated, not segmented
+lesions, and the tool is for research use only, not diagnosis.
 
 ## Tests
 

@@ -3,11 +3,12 @@ import pandas as pd
 import pytest
 import torch
 
-from simclr_cxr.evaluation import RunLog
+from simclr_cxr.evaluation import Region, RunLog
 from simclr_cxr.models import LinearProbe
 from simclr_cxr.visualization import (grad_cam, plot_contrastive_accuracy, plot_inference_grid,
-                                      plot_label_efficiency, plot_loss_curves, plot_roc, plot_tsne,
-                                      plot_sample_prediction)
+                                      plot_label_efficiency, plot_loss_curves,
+                                      plot_prediction_report, plot_roc, plot_sample_prediction,
+                                      plot_tsne)
 from simclr_cxr.visualization.style import bare, plt
 
 VARIANTS = ("scratch", "library")
@@ -79,3 +80,17 @@ def test_plot_sample_prediction(tmp_path, label):
                    probs=np.array([0.2, 0.8])) for v in VARIANTS}
     plot_sample_prediction(img, 3, label, out, tmp_path / "s.png")
     _png(tmp_path / "s.png")
+
+
+@pytest.mark.parametrize("probs, n_regions", [
+    ([0.1, 0.9], 7),  # pneumonia, more regions than listed -> "... and 2 more"
+    ([0.1, 0.9], 0),  # pneumonia but nothing above threshold
+    ([0.8, 0.2], 0),  # normal
+])
+def test_plot_prediction_report(tmp_path, probs, n_regions):
+    rng = np.random.default_rng(0)
+    regions = [Region("right lower zone", (2 * i, 2 * i, 2 * i + 6, 2 * i + 6), 0.02, 0.9 - i / 20)
+               for i in range(n_regions)]
+    plot_prediction_report(rng.integers(0, 255, (64, 64)), rng.random((64, 64)), probs, regions,
+                           "report", tmp_path / "r.png")
+    _png(tmp_path / "r.png")

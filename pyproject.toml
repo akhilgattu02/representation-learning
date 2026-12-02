@@ -16,6 +16,7 @@ dependencies = [
     "pandas",
     "pillow",
     "scikit-learn>=1.4",
+    "scipy>=1.10",
     "simclr==1.0.2",
     "torch>=2.2",
     "torchmetrics>=1.0",
@@ -30,6 +31,7 @@ simclr-train = "simclr_cxr.cli.train:main"
 simclr-infer = "simclr_cxr.cli.infer:main"
 simclr-compare = "simclr_cxr.cli.compare:main"
 simclr-visualize = "simclr_cxr.cli.visualize:main"
+simclr-predict = "simclr_cxr.cli.predict:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

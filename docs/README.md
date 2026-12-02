@@ -107,6 +107,56 @@ from-scratch map peaks over the mediastinum and the diaphragm edge rather than t
 a reminder that 8×8 Grad-CAM at 64×64 resolution is coarse, and that a confident prediction
 doesn't show *why* the model is right.
 
+## Inference on sample chest X-rays
+
+`simclr-predict` runs the classifier on any chest X-ray image file (PNG, JPEG, any size or
+colour mode) and writes an annotated report plus a JSON file. Regions where the model's
+evidence for pneumonia is concentrated are outlined, numbered and named by lung zone, using
+the radiographic convention that the image's left side is the patient's right.
+
+```bash
+simclr-predict docs/samples/*.png                    # -> docs/figures/predictions/scratch/
+simclr-predict docs/samples/*.png --variant library  # -> docs/figures/predictions/library/
+```
+
+The four samples in [`docs/samples/`](samples/) are held-out PneumoniaMNIST test images
+(#318, #506, #511, #309). The models never saw them during training.
+
+![Prediction report for pneumonia sample #318](figures/predictions/scratch/cxr_test_318_prediction.png)
+
+![Prediction report for borderline normal sample #309](figures/predictions/scratch/cxr_test_309_prediction.png)
+
+| Sample | Ground truth | From scratch: P(pneumonia) → prediction | Library: P(pneumonia) → prediction | Region of interest (both models) |
+|---|---|---|---|---|
+| `cxr_test_318.png` | pneumonia | 0.997 → **pneumonia** ✓ | 0.994 → **pneumonia** ✓ | central (mediastinum) middle zone, 7–10% of image |
+| `cxr_test_506.png` | pneumonia | 0.995 → **pneumonia** ✓ | 1.000 → **pneumonia** ✓ | central (mediastinum) middle zone, ~9% of image |
+| `cxr_test_511.png` | normal | 0.010 → normal ✓ | 0.083 → normal ✓ | none (predicted normal) |
+| `cxr_test_309.png` | normal | 0.470 → normal ✓ (borderline) | 0.067 → normal ✓ | none (predicted normal) |
+
+All reports, including the library model's, are in
+[`figures/predictions/`](figures/predictions/), and each has a JSON file with the
+probabilities and region boxes. Here is the JSON for #318:
+
+```json
+{
+  "prediction": "pneumonia",
+  "probabilities": {"normal": 0.0035, "pneumonia": 0.9965},
+  "regions_of_interest": [
+    {"zone": "central (mediastinum) middle zone", "bbox": [19, 25, 44, 45],
+     "area_fraction": 0.0994, "peak_activation": 1.0}
+  ]
+}
+```
+
+**How to read the highlighted regions.** Both models classify every sample correctly, but for
+both pneumonia cases their strongest evidence is the **central, perihilar part of the chest**,
+not the outer lung fields where consolidation is usually most visible. On the borderline normal
+#309, the evidence again sits over both hila, which explains its 0.47 score. That's plausible
+(perihilar opacity is common in paediatric pneumonia, the source of this dataset), but
+it's also where a classifier can pick up shortcuts such as heart size or patient positioning.
+These maps come from an 8×8 Grad-CAM on 64×64 images. They show where the classifier looked,
+not lesions it detected, and they're no substitute for a radiologist's read.
+
 ## Results
 
 ### Linear probe on the full test split (624 images)
@@ -192,6 +242,7 @@ simclr-infer --variant scratch     # -> logs/scratch/inference_metrics.log
 simclr-infer --variant library     # -> logs/library/inference_metrics.log
 simclr-compare                     # -> logs/comparison.log, docs/results.json, docs/figures/
 simclr-visualize                   # -> docs/figures/loss_curves.png, sample_prediction_*.png
+simclr-predict docs/samples/*.png  # -> docs/figures/predictions/scratch/*_prediction.{png,json}
 ```
 
 All numbers on this page come from `docs/results.json` and the Lightning CSV logs.

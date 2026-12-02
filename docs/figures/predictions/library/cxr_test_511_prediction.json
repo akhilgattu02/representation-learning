@@ -1,0 +1,11 @@
+{
+  "image": "docs/samples/cxr_test_511.png",
+  "model": "SimCLR ResNet-18 + linear probe (library)",
+  "prediction": "normal",
+  "probabilities": {
+    "normal": 0.9173,
+    "pneumonia": 0.0827
+  },
+  "gradcam_threshold": 0.5,
+  "regions_of_interest": []
+}

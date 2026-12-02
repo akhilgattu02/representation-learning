@@ -1,4 +1,4 @@
-"""End-to-end tests of the four console entry points on the synthetic dataset."""
+"""End-to-end tests of the five console entry points on the synthetic dataset."""
 
 import json
 from pathlib import Path
@@ -6,8 +6,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+from PIL import Image
 
-from simclr_cxr.cli import compare, infer, train, visualize
+from simclr_cxr.cli import compare, infer, predict, train, visualize
+from simclr_cxr.models import LinearProbe
 
 CPU = ["--device", "cpu"]
 
@@ -88,3 +90,52 @@ def test_visualize_default_indices_pick_one_per_class():
 def test_visualize_parse_args_defaults():
     args = visualize.parse_args([])
     assert args.indices is None and isinstance(args.device, torch.device)
+
+
+# ---- simclr-predict -------------------------------------------------------------------------
+
+
+def test_load_xray_converts_and_resizes(tmp_path):
+    rgb = tmp_path / "big.jpg"
+    Image.new("RGB", (300, 240), (120, 60, 30)).save(rgb)
+    small = tmp_path / "small.png"
+    Image.new("L", (64, 64), 99).save(small)
+    big_img, small_img = predict.load_xray(rgb), predict.load_xray(small)
+    assert big_img.mode == small_img.mode == "L"
+    assert big_img.size == small_img.size == (64, 64)
+    assert small_img.getpixel((0, 0)) == 99
+
+
+@pytest.mark.parametrize("probs, expected", [([0.2, 0.8], "pneumonia"), ([0.9, 0.1], "normal")])
+def test_predict_image_reports_regions_only_for_pneumonia(monkeypatch, probs, expected):
+    cam = np.zeros((64, 64))
+    cam[40:56, 4:20] = 1.0
+    monkeypatch.setattr(predict, "grad_cam", lambda *a, **k: (cam, np.array(probs)))
+    out = predict.predict_image(LinearProbe(), Image.new("L", (64, 64)), "scratch", "cpu")
+    assert out["prediction"] == expected
+    zones = [r.zone for r in out["regions"]]
+    assert zones == (["right lower zone"] if expected == "pneumonia" else [])
+
+
+def test_predict_writes_report_png_and_json(in_workspace, tmp_path, capsys):
+    img = tmp_path / "xray.png"
+    Image.new("L", (128, 128), 140).save(img)
+    reports = predict.run(predict.parse_args([str(img), "--variant", "library",
+                                              "--out-dir", str(tmp_path / "out"), *CPU]))
+    [report] = reports
+    assert report["prediction"] in ("normal", "pneumonia")
+    assert sum(report["probabilities"].values()) == pytest.approx(1, abs=1e-3)
+    saved = json.loads((tmp_path / "out" / "xray_prediction.json").read_text())
+    assert saved == report
+    assert (tmp_path / "out" / "xray_prediction.png").exists()
+    assert "xray.png:" in capsys.readouterr().out
+
+
+def test_predict_main_and_defaults(in_workspace, tmp_path):
+    img = tmp_path / "a.png"
+    Image.new("L", (64, 64), 30).save(img)
+    args = predict.parse_args([str(img)])
+    assert args.checkpoint == "checkpoints/scratch/linear_probe.ckpt"
+    assert args.out_dir == Path("docs/figures/predictions/scratch") and args.threshold == 0.5
+    predict.main([str(img), *CPU])
+    assert Path("docs/figures/predictions/scratch/a_prediction.json").exists()

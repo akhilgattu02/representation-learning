@@ -1,0 +1,23 @@
+{
+  "image": "docs/samples/cxr_test_506.png",
+  "model": "SimCLR ResNet-18 + linear probe (library)",
+  "prediction": "pneumonia",
+  "probabilities": {
+    "normal": 0.0002,
+    "pneumonia": 0.9998
+  },
+  "gradcam_threshold": 0.5,
+  "regions_of_interest": [
+    {
+      "zone": "central (mediastinum) middle zone",
+      "bbox": [
+        24,
+        18,
+        47,
+        39
+      ],
+      "area_fraction": 0.0901,
+      "peak_activation": 1.0
+    }
+  ]
+}
