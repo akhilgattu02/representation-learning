@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "simclr-cxr"
+version = "0.1.0"
+description = "SimCLR self-supervised representation learning on chest X-rays with PyTorch Lightning"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "lightning>=2.4",
+    "matplotlib>=3.8",
+    "medmnist>=3.0",
+    "numpy",
+    "pandas",
+    "pillow",
+    "scikit-learn>=1.4",
+    "simclr==1.0.2",
+    "torch>=2.2",
+    "torchmetrics>=1.0",
+    "torchvision>=0.17",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-cov>=5"]
+
+[project.scripts]
+simclr-train = "simclr_cxr.cli.train:main"
+simclr-infer = "simclr_cxr.cli.infer:main"
+simclr-compare = "simclr_cxr.cli.compare:main"
+simclr-visualize = "simclr_cxr.cli.visualize:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
+addopts = "--cov=simclr_cxr --cov-branch --cov-report=term-missing --cov-fail-under=100"
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning", "ignore::FutureWarning"]
+
+[tool.coverage.run]
+source = ["simclr_cxr"]
