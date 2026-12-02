@@ -40,8 +40,12 @@ def plot_loss_curves(runs, path):
             if test_loss is not None:
                 ax.plot([best], [test_loss], marker="D", ms=8, color=color, ls="none",
                         markeredgecolor=SURFACE, markeredgewidth=1.5, label="test (selected ckpt)")
-                ax.annotate(f"test {test_loss:.3f}", (best, test_loss), xytext=(0, 10),
-                            textcoords="offset points", ha="center", fontsize=9, color=INK)
+                # Label on the side away from the curves so it never sits on a line
+                below = test_loss < ep[f"{prefix}_val/loss"].loc[best - 1]
+                ax.annotate(f"test {test_loss:.3f}", (best, test_loss),
+                            xytext=(-10, 0) if below else (0, 10), textcoords="offset points",
+                            ha="right" if below else "center", va="center" if below else "bottom",
+                            fontsize=9, color=INK)
             ax.set_xlim(0, x[-1] + 1)
             ax.xaxis.set_major_locator(MaxNLocator(integer=True))
             ax.set(xlabel="Epoch", ylabel=ylabel)

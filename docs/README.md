@@ -3,29 +3,30 @@
 Two SimCLR models were trained on the same unlabelled chest X-rays under the same training
 budget, then compared on how useful their learned representations are for detecting pneumonia.
 
-- **From scratch** (`src/model.py:SimCLR`): our own NT-Xent loss, projection head, and
+- **From scratch** (`simclr_cxr.models.SimCLR`): our own NT-Xent loss, projection head, and
   augmentations tuned for grayscale X-rays.
-- **`simclr` library** (`src/model.py:LibrarySimCLR`): the model wrapper, `NT_Xent` loss, and
-  `TransformsSimCLR` augmentations from [`simclr==1.0.2`](https://github.com/spijkervet/SimCLR),
-  with the library's default hyperparameters.
+- **`simclr` library** (`simclr_cxr.models.LibrarySimCLR`): the model wrapper, `NT_Xent` loss,
+  and `TransformsSimCLR` augmentations from
+  [`simclr==1.0.2`](https://github.com/spijkervet/SimCLR), with the library's default
+  hyperparameters.
 
 ## TL;DR
 
 | | From scratch | `simclr` library | Random-init encoder |
 |---|---:|---:|---:|
-| **Test AUROC** (linear probe, 624 images) | **0.981** | 0.972 | — |
-| **Test accuracy** (linear probe) | **92.0%** | 90.1% | — |
+| **Test AUROC** (linear probe, 624 images) | **0.984** | 0.974 | — |
+| **Test accuracy** (linear probe) | **92.1%** | 90.9% | — |
 | kNN accuracy on frozen features (k=20) | **92.5%** | 91.5% | 84.8% |
 | AUROC with only **1% of labels** (47 images) | 0.942 ± 0.006 | **0.954 ± 0.012** | 0.914 ± 0.010 |
 | **10 inference images**: accuracy | 10 / 10 | 10 / 10 | — |
-| Val contrastive accuracy after 50 epochs | **84.0%** | 7.3% | — |
+| Test contrastive accuracy (pretraining task) | **81.1%** | 8.1% | — |
 
 1. **Both models learn useful X-ray representations.** Each beats an untrained encoder by
    6.7–7.7 points of kNN accuracy and 0.04–0.05 AUROC. Every image used for pretraining was unlabelled.
-2. **From scratch is slightly better with full labels** (+0.009 AUROC, +1.9 points accuracy).
+2. **From scratch is slightly better with full labels** (+0.010 AUROC, +1.3 points accuracy).
    With 1% of labels the library is slightly ahead, but the error bars overlap.
-3. **The library's code is correct; its defaults are what differ.** Its `NT_Xent` gives exactly
-   the same loss as ours on identical inputs (checked to 6 decimal places). The gap comes from
+3. **The library's code is correct; its defaults are what differ.** Its `NT_Xent` gives the same
+   loss as ours on identical inputs (checked in `test/test_models.py`). The gap comes from
    default settings designed for colour natural images (below).
 4. **10 images can't separate these models.** Both get 10/10. Use the 624-image numbers.
 
@@ -45,21 +46,68 @@ and seed. Only the parts the library provides differ:
 | Input normalisation | mean 0.5 / std 0.5 | none |
 | Loss implementation | `nt_xent_loss` (vectorised) | `NT_Xent` (mask-based); **numerically identical** |
 
-## Results
+## Training: train / validation / test loss
 
-### Pretraining dynamics
+![Train, validation and test loss for both stages and both variants](figures/loss_curves.png)
+
+Solid lines are training loss and dashed lines are validation loss. The ◆ is the test-split loss
+of the checkpoint that was kept: lowest validation loss for pretraining, highest validation
+AUROC for the probe.
+
+- **SimCLR pretraining (top).** Train and validation loss track each other closely for both
+  variants, so there's no overfitting. Test loss is close to the best validation loss (2.56 vs.
+  2.52 from scratch, 5.12 vs. 5.18 library). The two models' NT-Xent values aren't directly comparable because their
+  temperatures differ (0.2 vs. 0.5). The library's curve falls slowly, from 6.2 to 5.2, against
+  ln 511 ≈ 6.24 at chance.
+- **Linear probe (bottom).** The probe converges within about 10 epochs. Test loss (0.22 / 0.26)
+  is clearly higher than validation loss (0.13 / 0.15). MedMNIST builds train and validation from
+  one source split of the original dataset and the test set from a different one, so the test
+  images are harder. That makes the test numbers below the realistic estimate.
+
+| Final / selected loss | From scratch | `simclr` library |
+|---|---:|---:|
+| Pretraining NT-Xent: train (epoch 50) | 2.56 | 5.26 |
+| Pretraining NT-Xent: validation (best) | 2.52 | 5.18 |
+| Pretraining NT-Xent: **test** | **2.56** | **5.12** |
+| Probe cross-entropy: train (epoch 20) | 0.128 | 0.160 |
+| Probe cross-entropy: validation (epoch 20) | 0.127 | 0.152 |
+| Probe cross-entropy: **test** | **0.222** | **0.257** |
+
+### Pretraining-task accuracy
 
 ![Contrastive accuracy per epoch](figures/contrastive_accuracy.png)
 
 *Contrastive accuracy* measures how often each augmented view picks out its partner among the
 511 other views in its batch. Unlike the loss, it doesn't depend on temperature, so it's fair
-to compare across the two models. The library's run stays below 2% for its first 15 epochs and
+to compare across the two models. The library run stays below 2% for its first 15 epochs and
 ends at 7.3%. Its pretext task is much harder: crops can be as small as 8% of the image, and
 there's strong jitter. A higher τ also gives a weaker gradient signal.
 
-**Low contrastive accuracy doesn't mean bad features.** Despite 7% vs. 84% on the pretext
-task, the library's encoder is almost as good downstream. The harder task still pushes the
-model towards global lung features.
+**Low contrastive accuracy doesn't mean bad features.** Despite 8% vs. 81% on the test split's
+pretext task, the library's encoder is almost as good downstream.
+
+## The model applied to a single image
+
+`simclr-visualize` traces one test X-ray through each model:
+
+- **Input:** the 64×64 image.
+- **SimCLR views:** two random augmentations of the kind each model was pretrained on. They show
+  why the library's task is harder: its views can be tiny crops or nearly washed out.
+- **Grad-CAM:** which regions of the frozen encoder's `layer3` feature map push the linear head
+  towards *pneumonia*.
+- **Output:** the probe's class probabilities, with the 0.5 decision threshold dashed.
+
+![Walkthrough of pneumonia test image #318](figures/sample_prediction_318.png)
+
+![Walkthrough of normal test image #511](figures/sample_prediction_511.png)
+
+Both models classify both images correctly and with high confidence (≥ 99% on #318). On the
+pneumonia case, both attend to the central and lower lung fields. On the normal case, the
+from-scratch map peaks over the mediastinum and the diaphragm edge rather than the lungs. That's
+a reminder that 8×8 Grad-CAM at 64×64 resolution is coarse, and that a confident prediction
+doesn't show *why* the model is right.
+
+## Results
 
 ### Linear probe on the full test split (624 images)
 
@@ -67,12 +115,12 @@ model towards global lung features.
 
 | Metric | From scratch | `simclr` library |
 |---|---:|---:|
-| Accuracy | **0.9199** | 0.9006 |
-| Precision | **0.8899** | 0.8796 |
+| Accuracy | **0.9215** | 0.9087 |
+| Precision | **0.8920** | 0.8899 |
 | Recall / sensitivity | **0.9949** | 0.9744 |
-| Specificity | **0.7949** | 0.7778 |
-| F1 | **0.9395** | 0.9246 |
-| AUROC | **0.9814** | 0.9719 |
+| Specificity | 0.7991 | 0.7991 |
+| F1 | **0.9406** | 0.9302 |
+| AUROC | **0.9838** | 0.9739 |
 
 Both models catch almost every pneumonia case but wrongly flag about 20% of normal X-rays at
 the default 0.5 threshold. The ROC curves show that a higher threshold would trade some
@@ -107,9 +155,9 @@ specificity numbers above.
 
 The images are a balanced random sample (5 normal, 5 pneumonia, `seed=0`) from the held-out
 test split. Both models get all 10 right, so every metric is 1.000. The two models disagree
-most on **#309**, a normal X-ray that the from-scratch model scores 0.48, just under the
-cutoff, while the library model is confident at 0.05. Per-image logs are in
-`logs/scratch/inference_metrics.log` and `logs/library/inference_metrics.log`.
+most on **#309**, a normal X-ray that the from-scratch model scores 0.47, just under the
+cutoff, while the library model is confident at 0.07. Per-image logs are written to
+`logs/<variant>/inference_metrics.log` by `simclr-infer`.
 
 ## Takeaways
 
@@ -118,8 +166,14 @@ cutoff, while the library model is confident at 0.05. Per-image logs are in
   jitter do nothing useful, and 8% crops can remove the lungs entirely.
 - **Domain-aware augmentation helps most when labels are plentiful.** The from-scratch model
   leads at 10% and 100% of labels. With very few labels, the two are statistically tied.
-- **Judge representations downstream, not on the pretext task.** Contrastive accuracy was 12×
-  apart; downstream AUROC differed by under 0.01.
+- **Judge representations downstream, not on the pretext task.** Contrastive accuracy was 10×
+  apart; downstream AUROC differed by about 0.01.
+
+### Reproducibility
+
+Pretraining is bit-for-bit reproducible with `--seed 42` on Apple MPS. Rerunning reproduced
+every epoch's validation loss and the same selected checkpoints. Linear-probe results can
+change in the third decimal place if anything consumes random numbers before the probe starts.
 
 ### Next steps
 
@@ -131,14 +185,15 @@ cutoff, while the library model is confident at 0.05. Per-image logs are in
 ## Reproduce
 
 ```bash
-source simclr-env/bin/activate
-python train.py --variant scratch     # ~20 min on an Apple M4 (MPS)
-python train.py --variant library     # ~20 min
-python inference.py --variant scratch # -> logs/scratch/inference_metrics.log
-python inference.py --variant library # -> logs/library/inference_metrics.log
-python compare.py                     # -> logs/comparison.log, docs/results.json, docs/figures/
+pip install -e ".[test]"
+simclr-train --variant scratch     # ~20 min on an Apple M4 (MPS)
+simclr-train --variant library     # ~20 min
+simclr-infer --variant scratch     # -> logs/scratch/inference_metrics.log
+simclr-infer --variant library     # -> logs/library/inference_metrics.log
+simclr-compare                     # -> logs/comparison.log, docs/results.json, docs/figures/
+simclr-visualize                   # -> docs/figures/loss_curves.png, sample_prediction_*.png
 ```
 
-All numbers on this page come from `docs/results.json`, which `compare.py` generates.
+All numbers on this page come from `docs/results.json` and the Lightning CSV logs.
 Dataset: [PneumoniaMNIST](https://medmnist.com/) (MedMNIST v2), 64×64, train 4,708 /
 val 524 / test 624.

@@ -1,6 +1,6 @@
 {
   "scratch": {
-    "ten_images": {
+    "sample_images": {
       "accuracy": 1.0,
       "precision": 1.0,
       "recall_sensitivity": 1.0,
@@ -9,12 +9,12 @@
       "auroc": 1.0
     },
     "full_test": {
-      "accuracy": 0.9198717948717948,
-      "precision": 0.8899082568807339,
+      "accuracy": 0.9214743589743589,
+      "precision": 0.8919540229885058,
       "recall_sensitivity": 0.9948717948717949,
-      "specificity": 0.7948717948717948,
-      "f1": 0.9394673123486683,
-      "auroc": 0.9814157352618891
+      "specificity": 0.7991452991452992,
+      "f1": 0.9406060606060606,
+      "auroc": 0.98379355687048
     },
     "knn20_accuracy": 0.9246794871794872,
     "label_efficiency_auroc": {
@@ -33,11 +33,14 @@
     },
     "pretrain": {
       "final_val_contrastive_acc": 0.8396946787834167,
-      "final_val_loss": 2.5403783321380615
+      "test": {
+        "pretrain_test/contrastive_acc": 0.8108974099159241,
+        "pretrain_test/loss": 2.5643117427825928
+      }
     }
   },
   "library": {
-    "ten_images": {
+    "sample_images": {
       "accuracy": 1.0,
       "precision": 1.0,
       "recall_sensitivity": 1.0,
@@ -46,12 +49,12 @@
       "auroc": 1.0
     },
     "full_test": {
-      "accuracy": 0.9006410256410257,
-      "precision": 0.8796296296296297,
+      "accuracy": 0.9086538461538461,
+      "precision": 0.8899297423887588,
       "recall_sensitivity": 0.9743589743589743,
-      "specificity": 0.7777777777777778,
-      "f1": 0.9245742092457421,
-      "auroc": 0.971882533420995
+      "specificity": 0.7991452991452992,
+      "f1": 0.9302325581395349,
+      "auroc": 0.9739425816348893
     },
     "knn20_accuracy": 0.9150641025641025,
     "label_efficiency_auroc": {
@@ -70,7 +73,10 @@
     },
     "pretrain": {
       "final_val_contrastive_acc": 0.07347328215837479,
-      "final_val_loss": 5.216495990753174
+      "test": {
+        "pretrain_test/contrastive_acc": 0.08092948794364929,
+        "pretrain_test/loss": 5.117183685302734
+      }
     }
   },
   "random_init_baseline": {

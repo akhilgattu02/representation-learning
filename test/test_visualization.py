@@ -17,18 +17,18 @@ def _png(path):
     assert path.exists() and path.read_bytes()[:4] == b"\x89PNG"
 
 
-def _run(prefix, n=4, with_test=True, sel="loss"):
+def _run(prefix, n=4, test_loss=1.05):
     ep = pd.DataFrame({f"{prefix}_train/loss": np.linspace(2, 1, n),
                        f"{prefix}_val/loss": np.linspace(2.2, 1.1, n),
                        f"{prefix}_val/auroc": np.linspace(0.6, 0.9, n),
                        f"{prefix}_val/contrastive_acc": np.linspace(0.1, 0.8, n)})
-    return RunLog(epochs=ep, test={f"{prefix}_test/loss": 1.05} if with_test else {})
+    return RunLog(epochs=ep, test={} if test_loss is None else {f"{prefix}_test/loss": test_loss})
 
 
-@pytest.mark.parametrize("with_test", [True, False])
-def test_plot_loss_curves(tmp_path, with_test):
-    runs = {v: {"pretrain": _run("pretrain", with_test=with_test),
-                "probe": _run("probe", with_test=with_test)} for v in VARIANTS}
+@pytest.mark.parametrize("test_loss", [1.05, 3.0, None])  # below / above val curve, missing
+def test_plot_loss_curves(tmp_path, test_loss):
+    runs = {v: {"pretrain": _run("pretrain", test_loss=test_loss),
+                "probe": _run("probe", test_loss=test_loss)} for v in VARIANTS}
     plot_loss_curves(runs, tmp_path / "loss.png")
     _png(tmp_path / "loss.png")
 
