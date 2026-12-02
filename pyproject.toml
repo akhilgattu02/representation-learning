@@ -36,6 +36,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]
+pythonpath = ["src"]
 addopts = "--cov=simclr_cxr --cov-branch --cov-report=term-missing --cov-fail-under=100"
 filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning", "ignore::FutureWarning"]
 

@@ -69,8 +69,12 @@ Every command takes `--help`. Useful flags: `--num-images`/`--seed` (infer),
 ## Tests
 
 ```bash
+source simclr-env/bin/activate   # or run simclr-env/bin/pytest directly
 pytest
 ```
+
+Run pytest from the project environment. A system-wide `pytest` uses a different Python
+without `lightning`, `medmnist` or `simclr` and fails with `No module named 'simclr_cxr'`.
 
 The suite replaces PneumoniaMNIST with a small synthetic dataset (`test/conftest.py`), so it
 runs in about 45 seconds without downloading anything. It trains both variants end to end
