@@ -1,8 +1,10 @@
-simclr-env/
-data/
-checkpoints/
-logs/
+# Leading "/" anchors to the repo root, so src/simclr_cxr/data/ (code) is not ignored
+/simclr-env/
+/data/
+/checkpoints/
+/logs/
 __pycache__/
 .coverage
+htmlcov/
 *.egg-info/
 .pytest_cache/
