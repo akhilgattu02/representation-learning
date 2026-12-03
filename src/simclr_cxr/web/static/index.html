@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chest X-ray pneumonia check</title>
+<style>
+  :root {
+    --surface: #fcfcfb; --panel: #ffffff; --ink: #0b0b0b; --ink-2: #52514e; --line: #e4e3df;
+    --normal: #1baf7a; --pneumonia: #6250d6; --heat: #eda100; --lung: #2a78d6; --warn: #b35c00;
+    --warn-bg: #fff4e5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --surface: #121212; --panel: #1b1b1b; --ink: #f2f2f0; --ink-2: #a9a8a3;
+            --line: #2e2e2c; --warn: #ffb35c; --warn-bg: #2a2015; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: var(--surface); color: var(--ink); }
+  header { padding: 20px 28px 8px; }
+  h1 { font-size: 20px; margin: 0; }
+  header p { margin: 4px 0 0; color: var(--ink-2); }
+  main { display: grid; grid-template-columns: minmax(300px, 560px) minmax(280px, 1fr);
+         gap: 24px; padding: 16px 28px 28px; align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+          padding: 16px; }
+  #drop { display: flex; flex-direction: column; align-items: center; justify-content: center;
+          gap: 8px; min-height: 320px; border: 2px dashed var(--line); border-radius: 10px;
+          color: var(--ink-2); cursor: pointer; text-align: center; padding: 20px; }
+  #drop.over { border-color: var(--pneumonia); color: var(--ink); }
+  #drop strong { color: var(--ink); }
+  #viewer { position: relative; display: none; line-height: 0; }
+  #viewer img, #viewer svg { width: 100%; border-radius: 8px; }
+  #heat, #overlay { position: absolute; inset: 0; height: 100%; pointer-events: none; }
+  #heat { mix-blend-mode: normal; }
+  .toggles { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; color: var(--ink-2);
+             font-size: 14px; }
+  .toggles label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--panel); color: var(--ink); cursor: pointer; }
+  #verdict { font-size: 26px; font-weight: 700; margin: 0; }
+  #prob { font-size: 15px; color: var(--ink-2); margin: 2px 0 14px; }
+  .bar { position: relative; height: 12px; background: var(--line); border-radius: 6px; }
+  .bar > div { height: 100%; border-radius: 6px; background: var(--pneumonia);
+               transition: width .4s; }
+  .bar .tick { position: absolute; top: -4px; width: 2px; height: 20px; background: var(--ink-2); }
+  .scale { display: flex; justify-content: space-between; color: var(--ink-2); font-size: 12px;
+           margin-top: 4px; }
+  h2 { font-size: 15px; margin: 20px 0 6px; }
+  ol { margin: 0; padding-left: 20px; }
+  .muted { color: var(--ink-2); }
+  .warn { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 12px;
+          margin-top: 14px; font-size: 14px; }
+  .warn ul { margin: 4px 0 0; padding-left: 18px; }
+  .disclaimer { font-size: 12.5px; color: var(--ink-2); margin-top: 18px; font-style: italic; }
+  .error { color: #c62828; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Chest X-ray pneumonia check</h1>
+  <p>Upload one frontal chest X-ray. The model estimates the probability of pneumonia and
+     outlines where in the lungs its evidence is.</p>
+</header>
+<main>
+  <section class="card">
+    <label id="drop" for="file">
+      <strong>Drop an X-ray here or click to choose</strong>
+      <span>PNG, JPEG or other image files, up to 15 MB</span>
+    </label>
+    <input id="file" type="file" accept="image/*" class="hidden">
+    <div id="viewer">
+      <img id="photo" alt="Uploaded chest X-ray">
+      <img id="heat" alt="">
+      <svg id="overlay" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
+    </div>
+    <div class="toggles hidden" id="toggles">
+      <label><input type="checkbox" id="showHeat" checked>
+        <span class="swatch" style="background: var(--heat)"></span>evidence heatmap</label>
+      <label><input type="checkbox" id="showRegions" checked>
+        <span class="swatch" style="background: var(--pneumonia)"></span>pneumonia regions</label>
+      <label><input type="checkbox" id="showLungs">
+        <span class="swatch" style="background: var(--lung)"></span>lung field</label>
+      <button id="again" type="button">Upload another</button>
+    </div>
+  </section>
+
+  <section class="card" id="panel">
+    <p class="muted" id="status">No image yet.</p>
+    <div id="result" class="hidden">
+      <p id="verdict"></p>
+      <p id="prob"></p>
+      <div class="bar" aria-hidden="true"><div id="fill"></div><span class="tick" id="tick"></span></div>
+      <div class="scale"><span>0%</span><span id="thresholdLabel"></span><span>100%</span></div>
+
+      <h2>Regions of interest</h2>
+      <ol id="regions"></ol>
+      <p class="muted" id="noRegions"></p>
+      <p class="muted" id="inLungs"></p>
+
+      <div class="warn hidden" id="warnings"><strong>Check before trusting this result</strong>
+        <ul id="warningList"></ul></div>
+      <p class="muted" id="model" style="margin-top:14px; font-size: 13px"></p>
+      <p class="disclaimer" id="disclaimer"></p>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const SVG_NS = "http://www.w3.org/2000/svg";
+let last = null;
+
+function setText(el, text) { el.textContent = text; }
+
+function polygon(points, cls) {
+  const el = document.createElementNS(SVG_NS, "polygon");
+  el.setAttribute("points", points.map(([x, y]) => `${x},${y}`).join(" "));
+  el.setAttribute("class", cls);
+  return el;
+}
+
+function drawOverlay() {
+  const svg = $("overlay");
+  svg.replaceChildren();
+  if (!last) return;
+  const style = document.createElementNS(SVG_NS, "style");
+  style.textContent = `
+    .lung { fill: none; stroke: var(--lung); stroke-width: 0.005; stroke-dasharray: 0.015 0.01; }
+    .region { fill: rgba(98, 80, 214, 0.18); stroke: var(--pneumonia); stroke-width: 0.008; }
+    .num { font: bold 0.04px system-ui, sans-serif; fill: #fff; }
+    .numbg { fill: var(--pneumonia); }`;
+  svg.appendChild(style);
+  if ($("showLungs").checked) {
+    for (const p of last.lung_field_outline) svg.appendChild(polygon(p, "lung"));
+  }
+  if ($("showRegions").checked) {
+    last.regions.forEach((r, i) => {
+      for (const p of r.contours) svg.appendChild(polygon(p, "region"));
+      const [x0, y0] = [r.bbox[0] / last.grid_size, r.bbox[1] / last.grid_size];
+      const bg = document.createElementNS(SVG_NS, "rect");
+      Object.entries({ x: x0, y: Math.max(0, y0 - 0.05), width: 0.045, height: 0.05, rx: 0.008,
+                       class: "numbg" }).forEach(([k, v]) => bg.setAttribute(k, v));
+      const t = document.createElementNS(SVG_NS, "text");
+      Object.entries({ x: x0 + 0.011, y: Math.max(0, y0 - 0.05) + 0.039, class: "num" })
+        .forEach(([k, v]) => t.setAttribute(k, v));
+      t.textContent = String(i + 1);
+      svg.append(bg, t);
+    });
+  }
+  $("heat").classList.toggle("hidden", !$("showHeat").checked);
+}
+
+function showResult(r) {
+  last = r;
+  const pneumonia = r.label === "pneumonia";
+  const p = r.probability_pneumonia;
+  setText($("verdict"), pneumonia ? "Pneumonia likely" : "No pneumonia detected");
+  $("verdict").style.color = pneumonia ? "var(--pneumonia)" : "var(--normal)";
+  setText($("prob"), `Probability of pneumonia: ${(p * 100).toFixed(1)}%`);
+  $("fill").style.width = `${p * 100}%`;
+  $("fill").style.background = pneumonia ? "var(--pneumonia)" : "var(--normal)";
+  $("tick").style.left = `calc(${r.threshold * 100}% - 1px)`;
+  setText($("thresholdLabel"), `decision threshold ${(r.threshold * 100).toFixed(0)}%`);
+
+  const list = $("regions");
+  list.replaceChildren();
+  for (const reg of r.regions) {
+    const li = document.createElement("li");
+    li.textContent = `${reg.zone} — strength ${reg.peak_activation.toFixed(2)}, ` +
+                     `${(reg.area_fraction * 100).toFixed(0)}% of the image`;
+    list.appendChild(li);
+  }
+  setText($("noRegions"), r.regions.length ? "" : (pneumonia
+    ? "No single area stands out; the evidence is spread across the lungs."
+    : "None: regions are only outlined when pneumonia is predicted."));
+  setText($("inLungs"), `${(r.evidence_in_lungs * 100).toFixed(0)}% of the model's evidence ` +
+                        "lies inside the lung fields.");
+
+  const warnList = $("warningList");
+  warnList.replaceChildren();
+  for (const w of r.warnings) {
+    const li = document.createElement("li");
+    li.textContent = w;
+    warnList.appendChild(li);
+  }
+  $("warnings").classList.toggle("hidden", r.warnings.length === 0);
+  setText($("model"), `Model: ${r.model}`);
+  setText($("disclaimer"), r.disclaimer);
+  $("heat").src = r.heatmap;
+  $("status").classList.add("hidden");
+  $("result").classList.remove("hidden");
+  drawOverlay();
+}
+
+async function analyse(file) {
+  if (!file) return;
+  last = null;
+  $("photo").src = URL.createObjectURL(file);
+  $("heat").removeAttribute("src");
+  drawOverlay();
+  $("drop").classList.add("hidden");
+  $("viewer").style.display = "block";
+  $("toggles").classList.remove("hidden");
+  $("result").classList.add("hidden");
+  $("status").classList.remove("hidden", "error");
+  setText($("status"), "Analysing…");
+  try {
+    const res = await fetch("/api/predict", {
+      method: "POST", body: file,
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || `request failed (${res.status})`);
+    showResult(body);
+  } catch (err) {
+    $("status").classList.add("error");
+    setText($("status"), `Could not analyse this image: ${err.message}`);
+  }
+}
+
+function reset() {
+  last = null;
+  $("file").value = "";
+  $("viewer").style.display = "none";
+  $("toggles").classList.add("hidden");
+  $("drop").classList.remove("hidden");
+  $("result").classList.add("hidden");
+  $("status").classList.remove("hidden", "error");
+  setText($("status"), "No image yet.");
+}
+
+$("file").addEventListener("change", (e) => analyse(e.target.files[0]));
+$("again").addEventListener("click", reset);
+for (const id of ["showHeat", "showRegions", "showLungs"]) $(id).addEventListener("change", drawOverlay);
+const drop = $("drop");
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  drop.classList.remove("over");
+  analyse(e.dataTransfer.files[0]);
+});
+</script>
+</body>
+</html>

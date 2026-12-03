@@ -1,12 +1,21 @@
 """Comparison and training-curve figures."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
 import numpy as np
+import numpy.typing as npt
+import pandas as pd
 from matplotlib.ticker import MaxNLocator
 from sklearn.manifold import TSNE
 from sklearn.metrics import roc_auc_score, roc_curve
 from sklearn.preprocessing import StandardScaler
 
-from ..data import CLASS_NAMES
+from ..config import Variant
+from ..domain import CLASS_NAMES
+from ..evaluation import RunLog
 from .style import (CLASS_COLORS, GRID, INK, INK_2, SURFACE, VARIANT_COLORS, VARIANT_LABELS,
                     bare, plt, save)
 
@@ -17,7 +26,7 @@ _STAGES = {
 }
 
 
-def plot_loss_curves(runs, path):
+def plot_loss_curves(runs: Mapping[Variant, Mapping[str, RunLog]], path: str | Path) -> None:
     """2x2 grid: rows = stage (SimCLR pretraining, linear probe), cols = variant.
 
     Each panel shows train (solid) and validation (dashed) loss per epoch, plus the test loss
@@ -58,7 +67,7 @@ def plot_loss_curves(runs, path):
     save(fig, path)
 
 
-def plot_contrastive_accuracy(curves, path):
+def plot_contrastive_accuracy(curves: Mapping[Variant, pd.DataFrame], path: str | Path) -> None:
     """Validation positive-pair top-1 accuracy per pretraining epoch, one line per variant."""
     fig, ax = plt.subplots(figsize=(7, 4))
     for v, df in curves.items():
@@ -76,7 +85,9 @@ def plot_contrastive_accuracy(curves, path):
     save(fig, path)
 
 
-def plot_roc(y, probs, path):
+def plot_roc(y: npt.ArrayLike, probs: Mapping[Variant, npt.NDArray[np.floating]],
+             path: str | Path) -> None:
+    y = np.asarray(y)
     fig, ax = plt.subplots(figsize=(5, 4.6))
     ax.plot([0, 1], [0, 1], color=GRID, lw=1.2, ls="--")
     for v, p in probs.items():
@@ -91,7 +102,8 @@ def plot_roc(y, probs, path):
     save(fig, path)
 
 
-def plot_label_efficiency(eff, n_train, path):
+def plot_label_efficiency(eff: Mapping[Variant, Mapping[float, tuple[float, float]]], n_train: int,
+                          path: str | Path) -> None:
     """Grouped bars of test AUROC vs. fraction of labels; `eff[variant][fraction] = (mean, std)`."""
     fig, ax = plt.subplots(figsize=(7.4, 4))
     fracs = sorted(next(iter(eff.values())))
@@ -117,7 +129,8 @@ def plot_label_efficiency(eff, n_train, path):
     save(fig, path)
 
 
-def plot_tsne(embeds, y, path):
+def plot_tsne(embeds: Mapping[Variant, npt.NDArray[np.floating]], y: npt.ArrayLike,
+              path: str | Path) -> None:
     """Side-by-side t-SNE of frozen features, colored by (unseen-in-pretraining) class."""
     y = np.asarray(y)
     fig, axes = plt.subplots(1, len(embeds), figsize=(5 * len(embeds), 4.6), squeeze=False)
@@ -143,7 +156,9 @@ def plot_tsne(embeds, y, path):
     save(fig, path)
 
 
-def plot_inference_grid(images, idx, y, probs, path):
+def plot_inference_grid(images: Mapping[int, object], idx: Sequence[int] | npt.NDArray[np.integer],
+                        y: npt.NDArray[np.integer], probs: Mapping[Variant, npt.NDArray[np.floating]],
+                        path: str | Path) -> None:
     """The N inference images with true label and each model's P(pneumonia)."""
     cols = 5
     rows = int(np.ceil(len(idx) / cols))

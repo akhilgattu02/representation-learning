@@ -1,16 +1,31 @@
 """Single-image walkthrough: input -> SimCLR views -> Grad-CAM -> predicted probabilities."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TypedDict
+
 import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 
-from ..data import CLASS_NAMES
+from ..config import Variant
+from ..domain import CLASS_NAMES, FloatMap, GrayImage, Probabilities
 from .style import (CLASS_COLORS, GRID, HEAT_COLOR, INK, INK_2, VARIANT_COLORS, VARIANT_LABELS,
                     bare, plt, save)
 
-_HEAT = LinearSegmentedColormap.from_list("heat", [(1, 1, 1, 0), HEAT_COLOR])
+HEAT_CMAP = LinearSegmentedColormap.from_list("heat", [(1, 1, 1, 0), HEAT_COLOR])
 
 
-def plot_sample_prediction(image, index, label, per_variant, path):
+class VariantExplanation(TypedDict):
+    views: tuple[FloatMap, FloatMap]  # two SimCLR augmented views
+    cam: FloatMap  # HxW in [0, 1]
+    probs: Probabilities
+
+
+def plot_sample_prediction(image: GrayImage, index: int, label: int,
+                           per_variant: Mapping[Variant, VariantExplanation],
+                           path: str | Path) -> None:
     """One row per variant: input | augmented view 1 | view 2 | Grad-CAM | P(class) bars.
 
     `per_variant[v]` = dict(views=(2 HxW arrays), cam=HxW in [0,1], probs=[P(normal), P(pneu)]).
@@ -32,7 +47,7 @@ def plot_sample_prediction(image, index, label, per_variant, path):
                 ax.set_ylabel(VARIANT_LABELS[v], color=color, fontsize=11, fontweight="bold")
         ax = fig.add_subplot(gs[row, 3])
         ax.imshow(image, cmap="gray")
-        hm = ax.imshow(out["cam"], cmap=_HEAT, vmin=0, vmax=1, alpha=0.85)
+        hm = ax.imshow(out["cam"], cmap=HEAT_CMAP, vmin=0, vmax=1, alpha=0.85)
         ax.set_title("Grad-CAM (pneumonia)", fontsize=9.5, loc="center", fontweight="normal",
                      color=INK_2)
         bare(ax)
@@ -42,11 +57,11 @@ def plot_sample_prediction(image, index, label, per_variant, path):
 
         ax = fig.add_subplot(gs[row, 4])
         probs = np.asarray(out["probs"])
-        pred = int(probs.argmax())
+        pred = int(np.argmax(probs))
         bars = ax.barh([1, 0], probs, color=CLASS_COLORS, height=0.55)
         for b, p, name in zip(bars, probs, CLASS_NAMES):
             ax.text(min(p, 0.62) + 0.02, b.get_y() + b.get_height() / 2, f"{name}  {p:.1%}",
-                    va="center", fontsize=9.5, color=INK, fontweight="bold" if p == probs.max()
+                    va="center", fontsize=9.5, color=INK, fontweight="bold" if p == np.max(probs)
                     else "normal")
         ax.set_xlim(0, 1)
         ax.set_yticks([])

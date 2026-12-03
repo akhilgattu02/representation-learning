@@ -1,11 +1,14 @@
 """Read Lightning CSVLogger output written by `simclr-train`."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 
-STAGES = {"pretrain": "simclr_pretrain", "probe": "linear_probe"}
+STAGES = {"pretrain": "simclr_pretrain", "probe": "linear_probe",
+          "classifier": "lung_guided_classifier"}
 
 
 @dataclass
@@ -16,8 +19,13 @@ class RunLog:
 
 def load_run(log_root: str | Path, variant: str, stage: str) -> RunLog:
     """Latest version of logs/<variant>/<simclr_pretrain|linear_probe>/version_*/metrics.csv."""
+    if stage not in STAGES:
+        raise ValueError(f"unknown stage {stage!r}, expected one of {tuple(STAGES)}")
     run_dir = Path(log_root) / variant / STAGES[stage]
-    version = max(run_dir.glob("version_*"), key=lambda p: int(p.name.split("_")[1]))
+    versions = list(run_dir.glob("version_*"))
+    if not versions:
+        raise FileNotFoundError(f"no training logs under {run_dir}")
+    version = max(versions, key=lambda p: int(p.name.split("_")[1]))
     df = pd.read_csv(version / "metrics.csv")
     test_cols = [c for c in df.columns if "_test/" in c]
     test = {c: float(df[c].dropna().iloc[-1]) for c in test_cols if df[c].notna().any()}

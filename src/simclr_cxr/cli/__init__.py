@@ -1,2 +1,1 @@
-"""Console entry points: simclr-train, simclr-infer, simclr-compare, simclr-visualize and
-simclr-predict."""
+"""Console entry points; `simclr_cxr.app` (and the repo's main.py) dispatches to all of them."""

@@ -2,50 +2,181 @@
 
 Self-supervised contrastive pretraining ([SimCLR](https://arxiv.org/abs/2002.05709)) with
 PyTorch Lightning on PneumoniaMNIST chest X-rays (64×64, normal vs. pneumonia). A from-scratch
-implementation is compared with the [`simclr`](https://github.com/spijkervet/SimCLR) library,
-and both are evaluated with the standard frozen-encoder linear probe.
+implementation is compared with the [`simclr`](https://github.com/spijkervet/SimCLR) library.
+On top of the pretrained encoders, a **lung-guided classifier** estimates the probability of
+pneumonia and outlines where in the lungs its evidence is, and a small **web UI** serves it:
+upload one chest X-ray, get P(pneumonia) and the outlined regions.
 
-**Results, figures and analysis: [`docs/README.md`](docs/README.md).**
+![The upload UI on a chest X-ray from a web image search](docs/figures/web_ui.png)
 
-![Prediction report for a pneumonia test X-ray](docs/figures/predictions/scratch/cxr_test_318_prediction.png)
+*The upload UI (`python main.py`) on a chest X-ray found through a web image search: P(pneumonia)
+87.6%, two outlined regions in the middle zones of both lungs, 88% of the model's evidence inside
+the lung fields. This adult X-ray is unlike the 64×64 pediatric training images, so treat it as a
+demonstration, not a diagnosis.*
 
-![Train / validation / test loss](docs/figures/loss_curves.png)
+**Full comparison write-up, figures and analysis: [`docs/README.md`](docs/README.md).**
+
+## Results
+
+Full PneumoniaMNIST test split (624 images: 234 normal, 390 pneumonia), decision threshold 0.5,
+positive class = pneumonia. *Probe* = frozen SimCLR encoder + linear head; *lung-guided* =
+encoder fine-tuned with the outside-the-lungs penalty (the model the UI serves).
+
+| Metric | Scratch probe | Scratch lung-guided | Library probe | Library lung-guided |
+|---|---|---|---|---|
+| Accuracy | 0.922 | 0.931 | 0.909 | **0.952** |
+| Precision | 0.892 | 0.903 | 0.890 | **0.935** |
+| Sensitivity (recall) | 0.995 | **0.997** | 0.974 | 0.992 |
+| Specificity | 0.799 | 0.821 | 0.799 | **0.885** |
+| F1 | 0.941 | 0.948 | 0.930 | **0.963** |
+| AUROC | 0.984 | 0.982 | 0.974 | **0.987** |
+| Pneumonia evidence inside the lung fields (mean) | 27% | **95%** | 27% | 93% |
+| Pneumonia images with most evidence in the lungs | 0% | **100%** | 3% | **100%** |
+
+The last two rows are Grad-CAM localization on the 390 pneumonia images, measured against the
+lung field. The probes classify well but look mostly at the heart and mediastinum; the
+lung-guided classifiers keep their evidence in the lungs at equal or better accuracy.
+PneumoniaMNIST has no lesion masks, so outlines are scored for anatomical plausibility, not
+against radiologist-drawn lesions. Reproduce with `python main.py infer --variant <v> --model
+<probe|classifier>` (logs in `logs/<variant>/`).
+
+Code quality: 161 tests, 100% line and branch coverage (enforced), `mypy` clean on 50 source
+files.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph entry["Entry points"]
+        MAIN["main.py → app.py<br/>command dispatcher"]
+        CLI["cli/<br/>train · finetune · serve · predict<br/>infer · compare · visualize · build-atlas"]
+    end
+
+    subgraph training["Training"]
+        TRAIN["training.py<br/>① pretrain → ② train_probe → ③ finetune"]
+        DATA["data/<br/>PneumoniaMNIST datasets · DataModule<br/>SimCLR views · joint image + mask augment"]
+        MODELS["models/<br/>ResNet-18 encoder · NT-Xent · lung penalty<br/>SimCLR · LibrarySimCLR<br/>LinearProbe · LungGuidedClassifier"]
+    end
+
+    subgraph anatomy["Anatomy"]
+        ATLAS["anatomy/lung_field.py<br/>lung atlas + spine alignment<br/>AtlasLungSegmenter"]
+    end
+
+    subgraph inference["Inference"]
+        SERVICE["service.py<br/>PneumoniaDetectionService<br/>build_service = composition root"]
+        PRE["preprocessing.py<br/>decode · EXIF · grayscale · 64×64"]
+        QUAL["quality.py<br/>colour · collage · aspect<br/>resolution · lung contrast"]
+        LOAD["loading.py<br/>pick + load checkpoint"]
+        REND["rendering.py<br/>evidence heatmap PNG"]
+    end
+
+    subgraph explain["Explain"]
+        CAM["gradcam.py<br/>GradCAM on model.cam_layer"]
+        REG["regions.py<br/>outlined regions in the lungs<br/>evidence-in-lungs share"]
+    end
+
+    WEB["web/<br/>HTTP server + upload page<br/>GET / · POST /api/predict"]
+
+    subgraph reporting["Evaluation and figures"]
+        EVAL["evaluation/<br/>metrics · kNN · label efficiency<br/>evidence localization · training logs"]
+        VIS["visualization/<br/>loss curves · ROC · t-SNE<br/>prediction report"]
+    end
+
+    subgraph core["Core, used by every layer"]
+        DOMAIN["domain.py<br/>Label · Region · interfaces:<br/>PneumoniaModel · Explainer · LungSegmenter<br/>RegionExtractor · QualityCheck"]
+        CONFIG["config.py · utils.py<br/>variants · paths · device · logging"]
+    end
+
+    MAIN --> CLI
+    CLI -->|train, finetune| TRAIN
+    CLI -->|serve| WEB
+    CLI -->|predict| SERVICE
+    CLI -->|infer, compare, visualize| EVAL
+    CLI --> VIS
+    TRAIN --> DATA
+    TRAIN --> MODELS
+    DATA -->|lung masks| ATLAS
+    WEB --> SERVICE
+    WEB --> REND
+    SERVICE --> PRE
+    SERVICE --> QUAL
+    SERVICE --> LOAD
+    SERVICE --> CAM
+    SERVICE --> REG
+    SERVICE --> ATLAS
+    QUAL --> ATLAS
+    LOAD --> MODELS
+    EVAL --> CAM
+    EVAL --> REG
+    VIS --> SERVICE
+    inference -.-> core
+    training -.-> core
+```
+
+**How a prediction flows:** the web page posts the image bytes →
+`PneumoniaDetectionService.detect` preprocesses them to a 64×64 tensor → the loaded model
+(`LungGuidedClassifier` by default) gives P(pneumonia) and `GradCAM` its evidence map →
+`AtlasLungSegmenter` finds the lung field → `LungRegionExtractor` outlines the strongest evidence
+inside it → the quality checks add warnings for inputs unlike the training data → the server
+returns JSON plus a heatmap PNG, and the page draws the outlines over the original image.
+
+**Design.** Each step is a separate component behind an interface in `domain.py`, and the service
+receives its collaborators through its constructor; `inference.build_service` is the one place
+the defaults are wired together. A different model, explainer, lung segmenter, region rule or
+quality check can be swapped in without touching the service or the web layer.
 
 ## Project structure
 
 ```
 representation-learning/
-├── pyproject.toml              package metadata, console scripts, pytest + coverage config
+├── main.py                     single entry point: `python main.py [command]` (default: serve)
+├── pyproject.toml              package metadata, console scripts, pytest/coverage/mypy config
 ├── requirements.txt            pinned versions used for the reported results
+├── .vscode/launch.json         debug configs (web UI; tiny training runs -> checkpoints/debug)
 ├── src/simclr_cxr/
+│   ├── domain.py               shared types (Label, Region) and the component interfaces
+│   ├── config.py               variants, model kinds, input size, artifact paths
+│   ├── app.py                  command dispatcher behind main.py
+│   ├── training.py             the three training stages as functions
+│   ├── anatomy/
+│   │   └── lung_field.py       lung-field atlas (built from normal images) + spine alignment
 │   ├── data/
-│   │   ├── transforms.py       SimCLR two-view augmentations, eval transforms, per-variant lookup
-│   │   └── dataset.py          PneumoniaMNIST dataset + LightningDataModule
+│   │   ├── transforms.py       SimCLR views, eval transforms, joint image+mask augmentation
+│   │   └── dataset.py          PneumoniaMNIST datasets (incl. lung masks) + LightningDataModule
 │   ├── models/
-│   │   ├── encoder.py          ResNet-18 with a 1-channel 3×3 stem
-│   │   ├── losses.py           NT-Xent loss + contrastive accuracy
+│   │   ├── encoder.py          ResNet-18 with a 1-channel 3×3 stem; high-resolution variant
+│   │   ├── losses.py           NT-Xent; outside-the-lungs evidence penalty
 │   │   ├── simclr.py           SimCLR (from scratch) and LibrarySimCLR (simclr package)
-│   │   └── probe.py            LinearProbe: frozen encoder + linear head
-│   ├── evaluation/
-│   │   ├── metrics.py          accuracy / precision / recall / specificity / F1 / AUROC
-│   │   ├── representations.py  feature extraction, kNN, label-efficiency study
-│   │   ├── localization.py     Grad-CAM map -> named lung-zone regions of interest
-│   │   └── training_logs.py    reads Lightning CSV logs (train/val/test per stage)
-│   ├── visualization/
-│   │   ├── style.py            shared palette and matplotlib style
-│   │   ├── plots.py            loss curves, ROC, t-SNE, label efficiency, inference grid
-│   │   ├── gradcam.py          Grad-CAM for the linear-probe classifier
-│   │   ├── sample.py           single-image walkthrough figure
-│   │   └── abnormality.py      prediction report: input, region boxes, findings panel
-│   ├── cli/                    console entry points (train, infer, compare, visualize, predict)
+│   │   ├── base.py             shared metrics/logging for the two classifiers
+│   │   ├── probe.py            LinearProbe: frozen encoder + linear head
+│   │   └── classifier.py       LungGuidedClassifier: fine-tuned, evidence kept in the lungs
+│   ├── explain/
+│   │   ├── gradcam.py          Grad-CAM for any model exposing `cam_layer`
+│   │   └── regions.py          evidence -> outlined, named regions inside the lung field
+│   ├── inference/
+│   │   ├── preprocessing.py    decode (bytes/path/PIL, EXIF), grayscale, resize, normalize
+│   │   ├── quality.py          warnings for colour, collages, aspect, resolution, lung contrast
+│   │   ├── loading.py          which checkpoint to load, and loading it
+│   │   ├── service.py          PneumoniaDetectionService + build_service (composition root)
+│   │   └── rendering.py        transparent heatmap PNG for the web overlay
+│   ├── web/
+│   │   ├── server.py           upload page + JSON API (standard-library HTTP server)
+│   │   └── static/index.html   the upload UI
+│   ├── evaluation/             metrics, representation probes, evidence localization, logs
+│   ├── visualization/          docs figures and the per-image prediction report
+│   ├── cli/                    one module per command (train, finetune, serve, predict, ...)
 │   └── utils.py                device selection, seeding, logging
 ├── test/                       pytest suite, 100% line + branch coverage enforced
 └── docs/
     ├── README.md               comparison write-up
     ├── results.json            all reported numbers (generated)
-    ├── samples/                example chest X-rays (held-out test images) for simclr-predict
-    └── figures/                all figures (generated); predictions/<variant>/ for simclr-predict
+    ├── samples/                example chest X-rays (held-out test images)
+    └── figures/                all figures; web_ui.png, predictions/<variant>/ for predict
 ```
+
+Components depend on the interfaces in `domain.py` (`PneumoniaModel`, `Explainer`,
+`LungSegmenter`, `RegionExtractor`, `QualityCheck`) and receive their collaborators through
+their constructors; `inference.build_service` is the one place the defaults are wired together.
 
 Generated at run time and git-ignored: `data/` (dataset download), `checkpoints/<variant>/`,
 and `logs/<variant>/` (Lightning CSV logs, training stdout, inference logs).
@@ -60,23 +191,40 @@ pip install -e ".[test]"
 ## Usage
 
 ```bash
-simclr-train --variant scratch       # 50 SimCLR epochs + 20 probe epochs (~20 min on Apple M4)
-simclr-train --variant library       # same budget, simclr package's model/loss/augmentations
-simclr-infer --variant scratch       # 10 test images -> logs/scratch/inference_metrics.log
-simclr-infer --variant library       # -> logs/library/inference_metrics.log
-simclr-compare                       # tables + comparison figures -> docs/
-simclr-visualize                     # loss curves + per-image Grad-CAM walkthroughs -> docs/figures/
-simclr-predict path/to/xray.png      # prediction + highlighted regions -> docs/figures/predictions/
+python main.py                       # upload UI at http://127.0.0.1:8000
+python main.py train                 # SimCLR -> linear probe -> lung-guided classifier
+python main.py finetune              # only the lung-guided classifier, from an existing probe
+python main.py predict path/to/xray.png   # PNG + JSON report -> docs/figures/predictions/
+python main.py infer                 # test metrics + where the evidence is -> logs/<variant>/
+python main.py compare               # scratch vs. library tables + figures -> docs/
+python main.py visualize             # loss curves + Grad-CAM walkthroughs -> docs/figures/
+python main.py --help                # every command; `python main.py <command> --help` for options
 ```
 
-Every command takes `--help`. Useful flags: `--num-images`/`--seed` (infer),
-`--indices 318 309` (visualize), `--variant`/`--threshold`/`--out-dir` (predict),
-`--device cpu`, and `--accelerator cpu` (train).
+The same commands are installed as `simclr-serve`, `simclr-train`, `simclr-finetune`,
+`simclr-predict`, `simclr-infer`, `simclr-compare`, `simclr-visualize` and
+`simclr-build-atlas`. Useful flags: `--variant library`, `--model probe|classifier`,
+`--threshold 0.3` (decision threshold), `--device cpu`, `--accelerator cpu` (training).
 
-`simclr-predict` accepts any chest X-ray image (PNG/JPEG, any size). It writes a report figure
-and a JSON file with the prediction, class probabilities and Grad-CAM regions of interest, named
-by lung zone. The regions show where the classifier's evidence is concentrated, not segmented
-lesions, and the tool is for research use only, not diagnosis.
+### Why a second classifier: the heart problem
+
+The linear probe separates normal from pneumonia well, but its Grad-CAM evidence sits on the
+heart and mediastinum: nothing in its training says where the lungs are, and in this dataset
+heart and chest shape happen to differ between the classes. `LungGuidedClassifier` fine-tunes
+the SimCLR encoder (without the stem max-pool, so evidence maps are 8×8 instead of 4×4) with an
+extra loss term: the share of its class-activation map that falls outside the image's lung
+field. The lung field comes from an atlas of where lungs are on normal X-rays, aligned to each
+image's spine; it is position-based on purpose, because pneumonia makes lungs *brighter* and an
+intensity rule would cut out exactly the consolidation. See the results table above.
+
+### The upload UI
+
+`python main.py` serves a page where you drop in one chest X-ray and get P(pneumonia), the
+outlined regions, the evidence heatmap and the lung field. Inputs unlike the training data get
+warnings instead of a silently confident number: colour images, collages of several X-rays
+(e.g. figures from image search), very elongated images, tiny images, and images whose lung
+fields are not darker than the mediastinum (inverted or non-chest images). The model was trained
+on 64×64 pediatric X-rays; it is a research prototype, not a diagnostic tool.
 
 ## Tests
 
@@ -89,6 +237,7 @@ Run pytest from the project environment. A system-wide `pytest` uses a different
 without `lightning`, `medmnist` or `simclr` and fails with `No module named 'simclr_cxr'`.
 
 The suite replaces PneumoniaMNIST with a small synthetic dataset (`test/conftest.py`), so it
-runs in about 45 seconds without downloading anything. It trains both variants end to end
-through the real CLI and checks every module. `pyproject.toml` fails the run if line or branch
-coverage of `src/simclr_cxr` falls below 100%.
+runs in about a minute without downloading anything. It trains both variants end to end
+through the real CLI, serves the web API on a free port, and checks every module.
+`pyproject.toml` fails the run if line or branch coverage of `src/simclr_cxr` falls below
+100%. Type-check with `python -m mypy`.

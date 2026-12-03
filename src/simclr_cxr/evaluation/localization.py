@@ -1,54 +1,44 @@
-"""Turn a Grad-CAM map into named regions of interest on a frontal chest X-ray.
+"""How much of a model's pneumonia evidence falls inside the lungs, over a set of images.
 
-The classifier only predicts normal vs. pneumonia; these regions are where its evidence for
-pneumonia is concentrated, not segmented lesions.
+PneumoniaMNIST has no lesion masks, so lesion-level localization cannot be scored. What can be
+scored is whether the evidence is anatomically plausible: inside the lung fields rather than on
+the heart, mediastinum or image edges.
 """
 
+from __future__ import annotations
+
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 
 import numpy as np
-from scipy import ndimage
+import torch
+
+from ..domain import Explainer, GrayImage, Label, LungSegmenter
+from ..explain import evidence_in_lungs
 
 
-@dataclass
-class Region:
-    zone: str  # e.g. "right lower zone" (patient's side)
-    bbox: tuple[int, int, int, int]  # x0, y0, x1, y1 in image pixels, end-exclusive
-    area_fraction: float  # share of the image covered by the region
-    peak_activation: float  # max Grad-CAM value inside the region, in [0, 1]
+@dataclass(frozen=True)
+class EvidenceLocalization:
+    n_images: int
+    mean_in_lungs: float  # mean share of evidence inside the lung field
+    median_in_lungs: float
+    share_mostly_in_lungs: float  # fraction of images with more than half the evidence inside
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, float | int]:
         return asdict(self)
 
 
-def lung_zone(cx: float, cy: float, width: int, height: int) -> str:
-    """Name the zone containing (cx, cy) on a PA/AP radiograph.
-
-    Radiographs are viewed as if facing the patient, so the image's left half is the patient's
-    right lung. A narrow central band is reported as the mediastinum.
-    """
-    if abs(cx - width / 2) < 0.1 * width:
-        side = "central (mediastinum)"
-    else:
-        side = "right" if cx < width / 2 else "left"
-    third = ("upper", "middle", "lower")[min(int(3 * cy / height), 2)]
-    return f"{side} {third} zone"
-
-
-def find_regions(cam: np.ndarray, threshold: float = 0.5,
-                 min_area_fraction: float = 0.01) -> list[Region]:
-    """Connected regions where `cam >= threshold`, strongest first; tiny specks are dropped."""
-    height, width = cam.shape
-    labels, _ = ndimage.label(cam >= threshold)
-    regions = []
-    for i, (ys, xs) in enumerate(ndimage.find_objects(labels), start=1):
-        mask = labels == i
-        area = float(mask.sum()) / cam.size
-        if area < min_area_fraction:
-            continue
-        cy, cx = ndimage.center_of_mass(cam * mask)
-        regions.append(Region(zone=lung_zone(cx, cy, width, height),
-                              bbox=(xs.start, ys.start, xs.stop, ys.stop),
-                              area_fraction=round(area, 4),
-                              peak_activation=round(float(cam[mask].max()), 4)))
-    return sorted(regions, key=lambda r: -r.peak_activation)
+def localization_report(explainer: Explainer, segmenter: LungSegmenter,
+                        samples: Iterable[tuple[torch.Tensor, GrayImage]],
+                        device: torch.device) -> EvidenceLocalization:
+    """`samples` yields (model input CxHxW, raw grayscale image HxW) pairs."""
+    shares = []
+    for x, raw in samples:
+        cam, _ = explainer.explain(x.unsqueeze(0).to(device), Label.PNEUMONIA)
+        shares.append(evidence_in_lungs(cam, segmenter.segment(raw)))
+    if not shares:
+        raise ValueError("no samples to evaluate")
+    values = np.asarray(shares)
+    return EvidenceLocalization(n_images=len(values), mean_in_lungs=float(values.mean()),
+                                median_in_lungs=float(np.median(values)),
+                                share_mostly_in_lungs=float((values > 0.5).mean()))

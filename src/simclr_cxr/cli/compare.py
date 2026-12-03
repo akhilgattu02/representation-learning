@@ -4,46 +4,50 @@ Writes logs/comparison.log, docs/results.json and the comparison figures in docs
 Run after `simclr-train --variant scratch` and `simclr-train --variant library`.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
 
-from ..data import XRayDataset
-from ..data.transforms import VARIANTS
-from ..evaluation import (classification_metrics, extract_features, knn_accuracy,
+from ..config import VARIANTS, Variant
+from ..evaluation import (METRIC_NAMES, classification_metrics, extract_features, knn_accuracy,
                           label_efficiency, load_run, sample_indices)
-from ..evaluation.metrics import METRIC_NAMES
 from ..models import LinearProbe, build_encoder
-from ..utils import pick_device, setup_logger
+from ..utils import resolve_device, setup_logger
 from ..visualization import (plot_contrastive_accuracy, plot_inference_grid,
                              plot_label_efficiency, plot_roc, plot_tsne)
 from ..visualization.style import VARIANT_LABELS
-from .common import eval_dataset, load_probe
+from .common import (add_data_root, add_device, eval_dataset, load_probe, parser, positive_int,
+                     raw_test_dataset)
 
 
-def parse_args(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    p.add_argument("--data-root", default="data")
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    p = parser(__doc__)
+    add_data_root(p)
     p.add_argument("--docs-dir", default="docs")
-    p.add_argument("--device", help="default: mps > cuda > cpu")
+    add_device(p)
     p.add_argument("--fractions", type=float, nargs="+", default=[0.01, 0.1, 1.0],
                    help="label fractions for the label-efficiency study")
-    p.add_argument("--num-images", type=int, default=10)
+    p.add_argument("--num-images", type=positive_int, default=10)
     args = p.parse_args(argv)
-    args.device = torch.device(args.device) if args.device else pick_device()
+    args.device = resolve_device(args.device)
     return args
 
 
-def md_table(header, rows):
+def md_table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> str:
     lines = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
     lines += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
     return "\n".join(lines)
 
 
-def evaluate_encoder(probe, variant, args):
+def evaluate_encoder(probe: LinearProbe, variant: Variant,
+                     args: argparse.Namespace) -> dict[str, Any]:
     """Frozen-feature evaluations shared by the trained variants and the random baseline."""
     train_ds = eval_dataset("train", variant, args.data_root)
     test_ds = eval_dataset("test", variant, args.data_root)
@@ -55,12 +59,13 @@ def evaluate_encoder(probe, variant, args):
                 eff=label_efficiency(f_tr, y_tr, f_te, y_te, fractions=args.fractions))
 
 
-def run(args):
+def run(args: argparse.Namespace) -> dict[str, Any]:
     fig_dir = Path(args.docs_dir) / "figures"
     fig_dir.mkdir(parents=True, exist_ok=True)
     log = setup_logger("simclr_cxr.compare", "logs/comparison.log")
 
-    evals, results = {}, {}
+    evals: dict[str, dict[str, Any]] = {}
+    results: dict[str, Any] = {}
     for v in VARIANTS:
         e = evals[v] = evaluate_encoder(load_probe(v, args.device), v, args)
         idx = sample_indices(e["y_te"], args.num_images, seed=0)
@@ -97,7 +102,7 @@ def run(args):
     plot_label_efficiency({v: evals[v]["eff"] for v in VARIANTS}, n_train,
                           fig_dir / "label_efficiency.png")
     plot_tsne({v: evals[v]["f_te"] for v in VARIANTS}, y_te, fig_dir / "tsne.png")
-    raw = XRayDataset("test", args.data_root, 64, lambda im: im)
+    raw = raw_test_dataset(args.data_root)
     idx = sample_indices(y_te, args.num_images, seed=0)
     plot_inference_grid({int(j): raw[int(j)][0] for j in idx}, idx, y_te, probs,
                         fig_dir / "inference_samples.png")
@@ -125,5 +130,5 @@ def run(args):
     return results
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> None:
     run(parse_args(argv))

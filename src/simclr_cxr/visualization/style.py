@@ -1,6 +1,12 @@
 """Shared chart styling. Colors are validated slots of the reference categorical palette."""
 
+from __future__ import annotations
+
+from pathlib import Path
+
 import matplotlib
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -22,7 +28,7 @@ plt.rcParams.update({
 })
 
 
-def bare(ax):
+def bare(ax: Axes) -> None:
     """Strip ticks, grid and spines (for image panels)."""
     ax.set_xticks([])
     ax.set_yticks([])
@@ -31,6 +37,6 @@ def bare(ax):
         s.set_visible(False)
 
 
-def save(fig, path):
+def save(fig: Figure, path: str | Path) -> None:
     fig.savefig(path, dpi=DPI)
     plt.close(fig)

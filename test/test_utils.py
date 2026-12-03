@@ -43,3 +43,9 @@ def test_setup_logger_is_reentrant(tmp_path):
     assert second.read_text() == "two\n"
     assert len(log.handlers) == 2 and not log.propagate
     assert log.level == logging.INFO
+
+
+def test_resolve_device_uses_name_or_best(monkeypatch):
+    monkeypatch.setattr(utils, "pick_device", lambda: torch.device("cpu"))
+    assert utils.resolve_device("meta").type == "meta"
+    assert utils.resolve_device(None).type == "cpu" and utils.resolve_device("").type == "cpu"

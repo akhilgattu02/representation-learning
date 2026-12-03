@@ -1,51 +1,65 @@
 """simclr-infer: classify N held-out chest X-rays and log per-image predictions + metrics.
 
-  simclr-infer --variant scratch --num-images 10   # -> logs/scratch/inference_metrics.log
+  simclr-infer --variant scratch --num-images 10            # -> logs/scratch/inference_metrics.log
+  simclr-infer --model probe --log logs/scratch/probe_inference.log
+
+Also logs, over the full test split, the classification metrics and how much of the model's
+pneumonia evidence lies inside the lung fields (for pneumonia images).
 """
+
+from __future__ import annotations
 
 import argparse
 import time
+from collections.abc import Sequence
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import torch
 from sklearn.metrics import confusion_matrix
 
-from ..data import CLASS_NAMES, XRayDataset, get_transforms
-from ..data.transforms import VARIANTS
-from ..evaluation import classification_metrics, extract_features, sample_indices
-from ..models import LinearProbe
-from ..utils import pick_device, setup_logger, synchronize
+from ..anatomy import AtlasLungSegmenter
+from ..config import Paths
+from ..domain import CLASS_NAMES
+from ..evaluation import classification_metrics, extract_features, localization_report, sample_indices
+from ..explain import GradCAM
+from ..inference import load_model, resolve_model
+from ..utils import resolve_device, setup_logger, synchronize
+from .common import (add_data_root, add_device, add_model_kind, add_variant, eval_dataset,
+                     parser, positive_int, raw_test_dataset)
 
 
-def parse_args(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    p.add_argument("--variant", choices=VARIANTS, default="scratch")
-    p.add_argument("--checkpoint", help="default: checkpoints/<variant>/linear_probe.ckpt")
-    p.add_argument("--num-images", type=int, default=10)
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    p = parser(__doc__)
+    add_variant(p)
+    add_model_kind(p)
+    p.add_argument("--checkpoint", type=Path, help="explicit checkpoint (overrides --model)")
+    p.add_argument("--num-images", type=positive_int, default=10)
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--data-root", default="data")
-    p.add_argument("--device", help="default: mps > cuda > cpu")
-    p.add_argument("--log", help="default: logs/<variant>/inference_metrics.log")
+    add_data_root(p)
+    add_device(p)
+    p.add_argument("--log", type=Path, help="default: logs/<variant>/inference_metrics.log")
     args = p.parse_args(argv)
-    args.checkpoint = args.checkpoint or f"checkpoints/{args.variant}/linear_probe.ckpt"
-    args.log = args.log or f"logs/{args.variant}/inference_metrics.log"
-    args.device = torch.device(args.device) if args.device else pick_device()
+    args.log = args.log or Path(f"logs/{args.variant}/inference_metrics.log")
+    args.device = resolve_device(args.device)
     return args
 
 
-def run(args):
+def run(args: argparse.Namespace) -> dict[str, float]:
     log = setup_logger("simclr_cxr.infer", args.log)
-    device = args.device
-    model = LinearProbe.load_from_checkpoint(args.checkpoint, map_location=device).eval().to(device)
-    test_ds = XRayDataset("test", args.data_root, 64, get_transforms(args.variant)[1])
+    device: torch.device = args.device
+    spec = resolve_model(Paths(data_root=Path(args.data_root)), args.variant, args.kind,
+                         args.checkpoint)
+    model = load_model(spec, device)
+    test_ds = eval_dataset("test", args.variant, args.data_root)
     labels = np.array(test_ds.labels)
     idx = sample_indices(labels, args.num_images, args.seed)
 
     log.info("=" * 72)
-    log.info(f"SimCLR (ResNet-18) + linear probe — chest X-ray inference [{args.variant}]")
+    log.info(f"{spec.description} — chest X-ray inference")
     log.info(f"Timestamp   : {datetime.now().isoformat(timespec='seconds')}")
-    log.info(f"Checkpoint  : {args.checkpoint}")
+    log.info(f"Checkpoint  : {spec.checkpoint}")
     log.info(f"Device      : {device}")
     log.info(f"Dataset     : PneumoniaMNIST test split (64x64), {args.num_images} images, "
              f"seed={args.seed}")
@@ -88,9 +102,21 @@ def run(args):
     log.info(f"REFERENCE: FULL TEST SPLIT ({len(labels)} images)")
     for k, v in full.items():
         log.info(f"  {k:<20}: {v:.4f}")
+
+    raw = raw_test_dataset(args.data_root)
+    pneumonia = np.flatnonzero(labels == 1)
+    loc = localization_report(GradCAM(model), AtlasLungSegmenter.default(),
+                              ((test_ds[int(j)][0], np.asarray(raw.raw_image(int(j))))
+                               for j in pneumonia), device)
+    log.info("-" * 72)
+    log.info(f"WHERE THE EVIDENCE IS: {loc.n_images} pneumonia test images")
+    log.info(f"  {'mean_in_lungs':<20}: {loc.mean_in_lungs:.4f}")
+    log.info(f"  {'median_in_lungs':<20}: {loc.median_in_lungs:.4f}")
+    log.info(f"  {'mostly_in_lungs':<20}: {loc.share_mostly_in_lungs:.4f}  "
+             "(share of images with >50% of the evidence inside the lung fields)")
     log.info("=" * 72)
     return m
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> None:
     run(parse_args(argv))

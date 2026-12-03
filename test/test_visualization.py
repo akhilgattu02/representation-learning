@@ -1,11 +1,11 @@
 import numpy as np
 import pandas as pd
 import pytest
-import torch
 
-from simclr_cxr.evaluation import Region, RunLog
-from simclr_cxr.models import LinearProbe
-from simclr_cxr.visualization import (grad_cam, plot_contrastive_accuracy, plot_inference_grid,
+from simclr_cxr.domain import Region
+from simclr_cxr.evaluation import RunLog
+from simclr_cxr.inference import DetectionResult
+from simclr_cxr.visualization import (plot_contrastive_accuracy, plot_inference_grid,
                                       plot_label_efficiency, plot_loss_curves,
                                       plot_prediction_report, plot_roc, plot_sample_prediction,
                                       plot_tsne)
@@ -56,22 +56,6 @@ def test_bare_removes_ticks_and_spines():
     plt.close(fig)
 
 
-def test_grad_cam_is_normalized_and_leaves_no_hooks():
-    torch.manual_seed(0)
-    probe = LinearProbe()
-    cam, probs = grad_cam(probe, torch.randn(1, 1, 64, 64))
-    assert cam.shape == (64, 64) and 0 <= cam.min() and cam.max() <= 1
-    assert probs.shape == (2,) and probs.sum() == pytest.approx(1, abs=1e-5)
-    assert not probe.encoder.layer3._forward_hooks
-
-
-def test_grad_cam_removes_hook_even_on_error():
-    probe = LinearProbe()
-    with pytest.raises(IndexError):
-        grad_cam(probe, torch.randn(1, 1, 64, 64), target=5)
-    assert not probe.encoder.layer3._forward_hooks
-
-
 @pytest.mark.parametrize("label", [0, 1])
 def test_plot_sample_prediction(tmp_path, label):
     rng = np.random.default_rng(0)
@@ -82,15 +66,22 @@ def test_plot_sample_prediction(tmp_path, label):
     _png(tmp_path / "s.png")
 
 
-@pytest.mark.parametrize("probs, n_regions", [
-    ([0.1, 0.9], 7),  # pneumonia, more regions than listed -> "... and 2 more"
-    ([0.1, 0.9], 0),  # pneumonia but nothing above threshold
-    ([0.8, 0.2], 0),  # normal
+@pytest.mark.parametrize("p, n_regions, warnings", [
+    (0.9, 7, ("short warning", "a much longer warning " * 6)),  # > 5 regions -> "... and 2 more"
+    (0.9, 0, ()),  # pneumonia but no single area stands out
+    (0.2, 0, ()),  # normal
 ])
-def test_plot_prediction_report(tmp_path, probs, n_regions):
+def test_plot_prediction_report(tmp_path, p, n_regions, warnings):
     rng = np.random.default_rng(0)
-    regions = [Region("right lower zone", (2 * i, 2 * i, 2 * i + 6, 2 * i + 6), 0.02, 0.9 - i / 20)
-               for i in range(n_regions)]
-    plot_prediction_report(rng.integers(0, 255, (64, 64)), rng.random((64, 64)), probs, regions,
-                           "report", tmp_path / "r.png")
+    lungs = np.zeros((64, 64), dtype=bool)
+    lungs[10:56, 6:26] = lungs[10:56, 38:58] = True
+    regions = tuple(Region("right lower zone", (2 * i, 2 * i + 1, 2 * i + 6, 2 * i + 6), 0.02,
+                           0.9 - i / 20, contours=(((2.0 * i, 2.0 * i + 1), (2.0 * i + 5, 2.0 * i + 1),
+                                                    (2.0 * i + 5, 2.0 * i + 5)),))
+                    for i in range(n_regions))
+    result = DetectionResult(probability=p, threshold=0.5, probabilities=np.array([1 - p, p]),
+                             regions=regions, lung_field=lungs, evidence=rng.random((64, 64)),
+                             evidence_in_lungs=0.8, warnings=warnings, model="m", grid_size=64,
+                             model_image=rng.integers(0, 255, (64, 64)).astype(np.uint8))
+    plot_prediction_report(result, "report", tmp_path / "r.png")
     _png(tmp_path / "r.png")

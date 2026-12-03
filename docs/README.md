@@ -109,14 +109,15 @@ doesn't show *why* the model is right.
 
 ## Inference on sample chest X-rays
 
-`simclr-predict` runs the classifier on any chest X-ray image file (PNG, JPEG, any size or
-colour mode) and writes an annotated report plus a JSON file. Regions where the model's
-evidence for pneumonia is concentrated are outlined, numbered and named by lung zone, using
-the radiographic convention that the image's left side is the patient's right.
+`python main.py predict` (or `simclr-predict`) runs the **lung-guided classifier** on any chest
+X-ray image file (PNG, JPEG, any size or colour mode) and writes an annotated report plus a JSON
+file. The lung field is drawn as a dashed outline; areas where the model's evidence for
+pneumonia is concentrated *inside* it are outlined, numbered and named by lung zone, using the
+radiographic convention that the image's left side is the patient's right.
 
 ```bash
-simclr-predict docs/samples/*.png                    # -> docs/figures/predictions/scratch/
-simclr-predict docs/samples/*.png --variant library  # -> docs/figures/predictions/library/
+python main.py predict docs/samples/*.png                    # -> docs/figures/predictions/scratch/
+python main.py predict docs/samples/*.png --variant library  # -> docs/figures/predictions/library/
 ```
 
 The four samples in [`docs/samples/`](samples/) are held-out PneumoniaMNIST test images
@@ -124,38 +125,41 @@ The four samples in [`docs/samples/`](samples/) are held-out PneumoniaMNIST test
 
 ![Prediction report for pneumonia sample #318](figures/predictions/scratch/cxr_test_318_prediction.png)
 
-![Prediction report for borderline normal sample #309](figures/predictions/scratch/cxr_test_309_prediction.png)
-
-| Sample | Ground truth | From scratch: P(pneumonia) → prediction | Library: P(pneumonia) → prediction | Region of interest (both models) |
+| Sample | Ground truth | From scratch: P(pneumonia) → prediction | Library: P(pneumonia) → prediction | Regions (both models) |
 |---|---|---|---|---|
-| `cxr_test_318.png` | pneumonia | 0.997 → **pneumonia** ✓ | 0.994 → **pneumonia** ✓ | central (mediastinum) middle zone, 7–10% of image |
-| `cxr_test_506.png` | pneumonia | 0.995 → **pneumonia** ✓ | 1.000 → **pneumonia** ✓ | central (mediastinum) middle zone, ~9% of image |
-| `cxr_test_511.png` | normal | 0.010 → normal ✓ | 0.083 → normal ✓ | none (predicted normal) |
-| `cxr_test_309.png` | normal | 0.470 → normal ✓ (borderline) | 0.067 → normal ✓ | none (predicted normal) |
+| `cxr_test_318.png` | pneumonia | 0.999 → **pneumonia** ✓ | 1.000 → **pneumonia** ✓ | right + left middle zone |
+| `cxr_test_506.png` | pneumonia | 0.999 → **pneumonia** ✓ | 1.000 → **pneumonia** ✓ | right + left middle zone |
+| `cxr_test_511.png` | normal | 0.000 → normal ✓ | 0.000 → normal ✓ | none (predicted normal) |
+| `cxr_test_309.png` | normal | 0.527 → pneumonia ✗ (borderline) | 0.415 → normal ✓ | — |
 
-All reports, including the library model's, are in
-[`figures/predictions/`](figures/predictions/), and each has a JSON file with the
-probabilities and region boxes. Here is the JSON for #318:
+**Why the regions changed.** The earlier reports came from the linear probe, and for both
+pneumonia samples its single region was the **central mediastinum**, i.e. the heart. That was
+not a quirk of two images: over all 390 pneumonia test images, only ~27% of the probe's Grad-CAM
+evidence fell inside the lung fields, and for (almost) none of them was it the majority. The
+probe is a frozen encoder plus a linear layer; nothing told it where the lungs are, and in this
+dataset heart and chest shape differ between the classes, so it used them.
 
-```json
-{
-  "prediction": "pneumonia",
-  "probabilities": {"normal": 0.0035, "pneumonia": 0.9965},
-  "regions_of_interest": [
-    {"zone": "central (mediastinum) middle zone", "bbox": [19, 25, 44, 45],
-     "area_fraction": 0.0994, "peak_activation": 1.0}
-  ]
-}
-```
+The lung-guided classifier fine-tunes the SimCLR encoder with an extra loss: the share of its
+class-activation map outside the image's lung field (from a position-based lung atlas aligned to
+the spine). Full test split, 624 images:
 
-**How to read the highlighted regions.** Both models classify every sample correctly, but for
-both pneumonia cases their strongest evidence is the **central, perihilar part of the chest**,
-not the outer lung fields where consolidation is usually most visible. On the borderline normal
-#309, the evidence again sits over both hila, which explains its 0.47 score. That's plausible
-(perihilar opacity is common in paediatric pneumonia, the source of this dataset), but
-it's also where a classifier can pick up shortcuts such as heart size or patient positioning.
-These maps come from an 8×8 Grad-CAM on 64×64 images. They show where the classifier looked,
-not lesions it detected, and they're no substitute for a radiologist's read.
+| | Scratch probe | Scratch lung-guided | Library probe | Library lung-guided |
+|---|---|---|---|---|
+| Accuracy | 0.922 | 0.931 | 0.909 | **0.952** |
+| Sensitivity | 0.995 | 0.997 | 0.974 | 0.992 |
+| Specificity | 0.799 | 0.821 | 0.799 | **0.885** |
+| AUROC | 0.984 | 0.982 | 0.974 | **0.987** |
+| Pneumonia evidence inside the lungs (mean) | 27% | 95% | 27% | 93% |
+| Pneumonia images with most evidence in the lungs | 0% | 100% | 3% | 100% |
+
+Classification is as good or better, and the evidence moves from the heart into the lungs.
+The scratch classifier gets the borderline normal #309 wrong (0.53), which the probe had right
+(0.47); on the full split it still makes fewer false positives than the probe.
+
+PneumoniaMNIST has no lesion masks, so the outlines are scored for anatomical plausibility,
+not against radiologist-drawn lesions. At 64×64 with 8×8 evidence maps they are coarse: they show
+where in the lungs the model's evidence is, not segmented consolidation, and they're no
+substitute for a radiologist's read.
 
 ## Results
 

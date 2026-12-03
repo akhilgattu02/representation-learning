@@ -1,7 +1,10 @@
 """Datasets, augmentations and the Lightning data module."""
 
-from .dataset import CLASS_NAMES, XRayDataModule, XRayDataset
-from .transforms import SimCLRTransform, eval_transform, get_transforms
+from .dataset import (CLASS_NAMES, DataMode, LungMaskDataset, XRayDataModule, XRayDataset,
+                      raw_dataset)
+from .transforms import (ImageTransform, JointAugment, SimCLRTransform, eval_transform,
+                         get_transforms)
 
-__all__ = ["CLASS_NAMES", "XRayDataModule", "XRayDataset", "SimCLRTransform", "eval_transform",
+__all__ = ["CLASS_NAMES", "DataMode", "LungMaskDataset", "XRayDataModule", "XRayDataset",
+           "raw_dataset", "ImageTransform", "JointAugment", "SimCLRTransform", "eval_transform",
            "get_transforms"]

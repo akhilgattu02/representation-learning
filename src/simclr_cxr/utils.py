@@ -1,4 +1,6 @@
-"""Small runtime helpers shared by the CLI entry points."""
+"""Small runtime helpers: device selection, seeding and logging."""
+
+from __future__ import annotations
 
 import logging
 from pathlib import Path
@@ -12,6 +14,11 @@ def pick_device() -> torch.device:
     if torch.backends.mps.is_available():
         return torch.device("mps")
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+def resolve_device(name: str | None) -> torch.device:
+    """`name` as a device, or the best available one when it is None or empty."""
+    return torch.device(name) if name else pick_device()
 
 
 def synchronize(device: torch.device) -> None:
@@ -35,7 +42,9 @@ def setup_logger(name: str, path: str | Path) -> logging.Logger:
     for h in list(log.handlers):  # re-entrant: drop handlers from a previous call
         h.close()
         log.removeHandler(h)
-    for h in (logging.FileHandler(path, mode="w"), logging.StreamHandler()):
+    handlers: tuple[logging.Handler, ...] = (logging.FileHandler(path, mode="w"),
+                                             logging.StreamHandler())
+    for h in handlers:
         h.setFormatter(logging.Formatter("%(message)s"))
         log.addHandler(h)
     return log
