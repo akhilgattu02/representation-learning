@@ -9,6 +9,7 @@ description = "SimCLR self-supervised representation learning on chest X-rays wi
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+    "flask>=3.0",
     "lightning>=2.4",
     "matplotlib>=3.8",
     "medmnist>=3.0",

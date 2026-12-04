@@ -1,14 +1,12 @@
-import http.client
-import json
-import threading
-from http.server import ThreadingHTTPServer
+import io
 
 import numpy as np
 import pytest
+from flask import Flask
 
 from simclr_cxr.domain import Region
 from simclr_cxr.inference import DetectionResult, InvalidImageError
-from simclr_cxr.web import create_server, make_handler, serve
+from simclr_cxr.web import create_app, serve
 from simclr_cxr.web import server as server_module
 
 
@@ -34,85 +32,64 @@ class FakeDetector:
     def detect(self, source):
         self.seen.append(source)
         if source == b"bad":
-            raise InvalidImageError("not a readable image: bad")
+            raise InvalidImageError("not a readable image file (PNG, JPEG, ...)")
         return _result()
 
 
 @pytest.fixture
-def running():
-    detector = FakeDetector()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(detector, max_upload_bytes=1000))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield detector, server.server_port
-    server.shutdown()
-    server.server_close()
+def detector():
+    return FakeDetector()
 
 
-def _request(port, method, path, body=None, headers=None):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    conn.request(method, path, body=body, headers=headers or {})
-    response = conn.getresponse()
-    data = response.read()
-    conn.close()
-    return response.status, response.getheader("Content-Type"), data
+@pytest.fixture
+def client(detector):
+    return create_app(detector, max_upload_bytes=1000).test_client()
 
 
-def test_index_page_and_health(running):
-    _, port = running
-    status, ctype, body = _request(port, "GET", "/")
-    assert status == 200 and ctype.startswith("text/html") and b"pneumonia" in body
-    assert _request(port, "GET", "/index.html")[0] == 200
-    status, _, body = _request(port, "GET", "/api/health")
-    assert status == 200 and json.loads(body) == {"status": "ok", "model": "fake"}
-    assert _request(port, "GET", "/nope")[0] == 404
+def test_index_page_and_health(client):
+    page = client.get("/")
+    assert page.status_code == 200 and page.mimetype == "text/html"
+    assert b"pneumonia" in page.data and page.headers["X-Content-Type-Options"] == "nosniff"
+    assert client.get("/index.html").status_code == 200
+    health = client.get("/api/health")
+    assert health.status_code == 200 and health.get_json() == {"status": "ok", "model": "fake"}
 
 
-def test_predict_returns_result_and_heatmap(running):
-    detector, port = running
-    status, ctype, body = _request(port, "POST", "/api/predict", body=b"img-bytes",
-                                   headers={"Content-Type": "image/png"})
-    payload = json.loads(body)
-    assert status == 200 and ctype == "application/json"
+def test_predict_from_raw_body(client, detector):
+    response = client.post("/api/predict", data=b"img-bytes", content_type="image/png")
+    payload = response.get_json()
+    assert response.status_code == 200 and response.mimetype == "application/json"
     assert detector.seen == [b"img-bytes"]
     assert payload["probability_pneumonia"] == 0.87 and payload["label"] == "pneumonia"
     assert payload["warnings"] == ["check me"] and payload["grid_size"] == 64
     assert payload["heatmap"].startswith("data:image/png;base64,")
 
 
-@pytest.mark.parametrize("path, body, headers, status, message", [
-    ("/api/other", b"x", {}, 404, "not found"),
-    ("/api/predict", b"", {}, 400, "empty"),
-    ("/api/predict", b"x" * 1001, {}, 413, "larger than"),
-    ("/api/predict", b"bad", {}, 400, "not a readable image"),
+def test_predict_from_multipart_form(client, detector):
+    response = client.post("/api/predict", data={"image": (io.BytesIO(b"form-bytes"), "x.png")},
+                           content_type="multipart/form-data")
+    assert response.status_code == 200 and detector.seen == [b"form-bytes"]
+
+
+@pytest.mark.parametrize("method, path, body, status, message", [
+    ("get", "/nope", None, 404, "not found"),
+    ("post", "/api/other", b"x", 404, "not found"),
+    ("get", "/api/predict", None, 405, "method not allowed"),
+    ("post", "/api/predict", b"", 400, "no image received"),
+    ("post", "/api/predict", b"x" * 1001, 413, "larger than"),
+    ("post", "/api/predict", b"bad", 400, "not a readable image"),
 ])
-def test_predict_errors(running, path, body, headers, status, message):
-    _, port = running
-    got, _, data = _request(port, "POST", path, body=body, headers=headers)
-    assert got == status and message in json.loads(data)["error"]
+def test_errors_are_json(client, method, path, body, status, message):
+    response = getattr(client, method)(path, data=body)
+    assert response.status_code == status and message in response.get_json()["error"]
 
 
-def test_predict_requires_content_length(running):
-    _, port = running
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    conn.putrequest("POST", "/api/predict")
-    conn.endheaders()
-    response = conn.getresponse()
-    assert response.status == 411 and "Content-Length" in json.loads(response.read())["error"]
-    conn.close()
-
-
-def test_create_server_and_serve_stop_cleanly(monkeypatch, capsys):
-    server = create_server(FakeDetector(), port=0)
-    assert server.server_address[0] == "127.0.0.1"
-    server.server_close()
-
-    def interrupted(self, poll_interval=0.5):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", interrupted)
-    serve(FakeDetector(), port=0)
-    assert "Pneumonia detector (fake) at http://127.0.0.1:" in capsys.readouterr().out
+def test_serve_runs_flask_on_localhost(monkeypatch, capsys):
+    calls = {}
+    monkeypatch.setattr(Flask, "run", lambda self, **kw: calls.update(kw))
+    serve(FakeDetector(), port=8123)
+    assert calls == {"host": "127.0.0.1", "port": 8123, "threaded": True}
+    assert "Pneumonia detector (fake) at http://127.0.0.1:8123" in capsys.readouterr().out
 
 
 def test_index_html_is_packaged():
