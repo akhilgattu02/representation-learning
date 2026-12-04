@@ -78,6 +78,17 @@ weights) adapted to 64×64 single-channel X-rays by replacing the 7×7 stride-2 
 **3×3 stride-1, 1-channel convolution** and removing the final fully connected layer, so it
 outputs a 512-d feature vector.
 
+```mermaid
+flowchart LR
+    X["X-ray<br/>1×64×64"] --> ENC["ResNet-18 encoder<br/>3×3 stem · 4 residual stages<br/>global avg pool → 512-d"]
+    ENC -->|"stage 1: SimCLR pretraining"| PROJ["projection MLP<br/>512 → 512 → 128<br/>(library: 512 → 512 → 64)"]
+    PROJ --> LOSS["NT-Xent loss<br/>2 augmented views per image"]
+    ENC -->|"stage 2: frozen encoder"| HP["linear head<br/>512 → 2"]
+    HP --> PROBE["LinearProbe<br/>P(normal), P(pneumonia)"]
+    ENC -->|"stage 3: fine-tuned, stem max-pool removed"| HC["linear head<br/>512 → 2"]
+    HC --> CLS["LungGuidedClassifier<br/>cross-entropy + λ · evidence outside the lungs"]
+```
+
 ![Neural network: the ResNet-18 encoder layer by layer, then the three training stages](docs/figures/network.png)
 
 **Panel A** follows one X-ray through the encoder. Each block's height is its feature-map size
@@ -145,6 +156,19 @@ The projection heads are discarded after pretraining; only the encoder is carrie
 The class balance is 1,214 normal / 3,494 pneumonia in train and 234 / 390 in test. The lung
 field used by the penalty is the packaged atlas (`P(lung) ≥ 0.2`), shifted to each image's
 spine. All defaults are overridable from the command line (`python main.py train --help`).
+
+### Hardware
+
+Every experiment ran on an Apple-silicon Mac's GPU through **MPS** (Metal Performance Shaders):
+
+- **Training** (all three stages, both variants): Lightning's `accelerator="auto"` picks MPS,
+  and each training log starts with `GPU available: True (mps), used: True`.
+- **Inference and evaluation** (`infer`, `compare`, `visualize`, `predict`, `serve`): the device
+  defaults to MPS, then CUDA, then CPU (`utils.pick_device`). Each inference log records it in
+  its `Device :` line; the results above were produced with `--device mps`.
+
+To use other hardware, pass `--device cpu|cuda` for inference or `--accelerator cpu|gpu` for
+training.
 
 ## Project structure
 
