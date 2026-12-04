@@ -45,81 +45,26 @@ files.
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    subgraph entry["Entry points"]
-        MAIN["main.py → app.py<br/>command dispatcher"]
-        CLI["cli/<br/>train · finetune · serve · predict<br/>infer · compare · visualize · build-atlas"]
-    end
+![Architecture: users, entry points, application, components and core layers](docs/figures/architecture.png)
 
-    subgraph training["Training"]
-        TRAIN["training.py<br/>① pretrain → ② train_probe → ③ finetune"]
-        DATA["data/<br/>PneumoniaMNIST datasets · DataModule<br/>SimCLR views · joint image + mask augment"]
-        MODELS["models/<br/>ResNet-18 encoder · NT-Xent · lung penalty<br/>SimCLR · LibrarySimCLR<br/>LinearProbe · LungGuidedClassifier"]
-    end
+Read it top to bottom; each arrow means "calls". There are two ways in: the browser talks to
+the Flask app in `web/`, and the terminal goes through `main.py` → `app.py` → a `cli/` command.
+Both ways end up at the application layer, which uses the components below it. Everything can
+use the core.
 
-    subgraph anatomy["Anatomy"]
-        ATLAS["anatomy/lung_field.py<br/>lung atlas + spine alignment<br/>AtlasLungSegmenter"]
-    end
+**How a prediction flows:** the page posts the image bytes to `POST /api/predict` →
+`PneumoniaDetectionService.detect` ① preprocesses them to a 64×64 tensor → ② `GradCAM` runs the
+loaded model (`LungGuidedClassifier` by default) for P(pneumonia) and its evidence map →
+③ `AtlasLungSegmenter` finds the lung field → ④ `LungRegionExtractor` outlines the strongest
+evidence inside it → ⑤ the quality checks add warnings for inputs unlike the training data →
+the server returns JSON plus a heatmap PNG, and the page draws the outlines over the original
+image. `POST /api/predict` also takes a form upload:
+`curl -F image=@xray.png localhost:8000/api/predict`.
 
-    subgraph inference["Inference"]
-        SERVICE["service.py<br/>PneumoniaDetectionService<br/>build_service = composition root"]
-        PRE["preprocessing.py<br/>decode · EXIF · grayscale · 64×64"]
-        QUAL["quality.py<br/>colour · collage · aspect<br/>resolution · lung contrast"]
-        LOAD["loading.py<br/>pick + load checkpoint"]
-        REND["rendering.py<br/>evidence heatmap PNG"]
-    end
-
-    subgraph explain["Explain"]
-        CAM["gradcam.py<br/>GradCAM on model.cam_layer"]
-        REG["regions.py<br/>outlined regions in the lungs<br/>evidence-in-lungs share"]
-    end
-
-    WEB["web/ (Flask)<br/>create_app: upload page<br/>GET / · POST /api/predict"]
-
-    subgraph reporting["Evaluation and figures"]
-        EVAL["evaluation/<br/>metrics · kNN · label efficiency<br/>evidence localization · training logs"]
-        VIS["visualization/<br/>loss curves · ROC · t-SNE<br/>prediction report"]
-    end
-
-    subgraph core["Core, used by every layer"]
-        DOMAIN["domain.py<br/>Label · Region · interfaces:<br/>PneumoniaModel · Explainer · LungSegmenter<br/>RegionExtractor · QualityCheck"]
-        CONFIG["config.py · utils.py<br/>variants · paths · device · logging"]
-    end
-
-    MAIN --> CLI
-    CLI -->|train, finetune| TRAIN
-    CLI -->|serve| WEB
-    CLI -->|predict| SERVICE
-    CLI -->|infer, compare, visualize| EVAL
-    CLI --> VIS
-    TRAIN --> DATA
-    TRAIN --> MODELS
-    DATA -->|lung masks| ATLAS
-    WEB --> SERVICE
-    WEB --> REND
-    SERVICE --> PRE
-    SERVICE --> QUAL
-    SERVICE --> LOAD
-    SERVICE --> CAM
-    SERVICE --> REG
-    SERVICE --> ATLAS
-    QUAL --> ATLAS
-    LOAD --> MODELS
-    EVAL --> CAM
-    EVAL --> REG
-    VIS --> SERVICE
-    inference -.-> core
-    training -.-> core
-```
-
-**How a prediction flows:** the page posts the image bytes to the Flask app →
-`PneumoniaDetectionService.detect` preprocesses them to a 64×64 tensor → the loaded model
-(`LungGuidedClassifier` by default) gives P(pneumonia) and `GradCAM` its evidence map →
-`AtlasLungSegmenter` finds the lung field → `LungRegionExtractor` outlines the strongest evidence
-inside it → the quality checks add warnings for inputs unlike the training data → the server
-returns JSON plus a heatmap PNG, and the page draws the outlines over the original image.
-`POST /api/predict` also takes a form upload: `curl -F image=@xray.png localhost:8000/api/predict`.
+**How training flows:** `training.py` ① pretrains the encoder with SimCLR on unlabeled images,
+② trains a linear probe on the frozen encoder, then ③ fine-tunes the lung-guided classifier,
+using lung masks from `anatomy/` to penalise evidence outside the lungs. The diagram is drawn
+by [docs/scripts/architecture_diagram.py](docs/scripts/architecture_diagram.py).
 
 **Design.** Each step is a separate component behind an interface in `domain.py`, and the service
 receives its collaborators through its constructor; `inference.build_service` is the one place
