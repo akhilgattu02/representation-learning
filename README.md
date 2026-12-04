@@ -78,16 +78,27 @@ weights) adapted to 64×64 single-channel X-rays by replacing the 7×7 stride-2 
 **3×3 stride-1, 1-channel convolution** and removing the final fully connected layer, so it
 outputs a 512-d feature vector.
 
-```mermaid
-flowchart LR
-    X["X-ray<br/>1×64×64"] --> ENC["ResNet-18 encoder<br/>3×3 stem · 4 residual stages<br/>global avg pool → 512-d"]
-    ENC -->|"stage 1: SimCLR pretraining"| PROJ["projection MLP<br/>512 → 512 → 128<br/>(library: 512 → 512 → 64)"]
-    PROJ --> LOSS["NT-Xent loss<br/>2 augmented views per image"]
-    ENC -->|"stage 2: frozen encoder"| HP["linear head<br/>512 → 2"]
-    HP --> PROBE["LinearProbe<br/>P(normal), P(pneumonia)"]
-    ENC -->|"stage 3: fine-tuned, stem max-pool removed"| HC["linear head<br/>512 → 2"]
-    HC --> CLS["LungGuidedClassifier<br/>cross-entropy + λ · evidence outside the lungs"]
-```
+![Neural network: the ResNet-18 encoder layer by layer, then the three training stages](docs/figures/network.png)
+
+**Panel A** follows one X-ray through the encoder. Each block's height is its feature-map size
+and its width is its channel count, so the map shrinks from 64×64 to 8×8 while the channels
+grow from 64 to 512. The bold shapes are the lung-guided classifier's; the grey ones in
+brackets are SimCLR's and the probe's, which keep the stem max-pool and so have maps half as
+wide.
+
+**Panel B** shows the three stages, each starting from the previous stage's encoder:
+
+1. **SimCLR** learns features without labels by matching two augmented views of each image.
+   The `simclr`-library variant uses a 512→512→64 projector without BatchNorm and τ = 0.5.
+2. **The linear probe** freezes that encoder and trains only a 512→2 layer on top. It is a
+   quick test of how good the features are.
+3. **The lung-guided classifier** fine-tunes the whole encoder. Its loss has two parts: the
+   usual cross-entropy, plus the share of the pneumonia evidence that falls outside the lung
+   mask. The evidence map comes from the same weights as the prediction (the head's weight
+   difference applied to each 8×8 cell of layer4), so the penalty pushes the model to decide
+   from the lungs, not from the heart.
+
+The diagram is drawn by [docs/scripts/network_diagram.py](docs/scripts/network_diagram.py).
 
 ### Layer shapes at 64×64 input
 
